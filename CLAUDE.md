@@ -21,7 +21,9 @@ Node 22, after `npm ci`.
 
 ## Decided by the user
 
-- Copy from Allegro only what is needed, always from the pinned commit `e3f8088e`, and list it in
+- This is an experimental prototype, to show a benefit. It need not stay close to Allegro's `main`. The Allegro project carries over
+  what it wants by hand.
+- Copy from Allegro only what is needed, always from the pinned commit `0961dd86`, and list it in
   `UPSTREAM.md` with any change made to it.
 - Allegro itself stays untouched: work here has only read it.
 - First scope: pure functions, no cells, arguments that can be evaluated eagerly. Lazy arguments,
@@ -67,7 +69,8 @@ paid for (`compile/MACHINE.md`, "When to compile and enter").
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.
 - Where a program is refuted, compiled code may count another claim as the one the refutation reached, or miss one.
   Lines and reasons are the same. Seen in 3 of 1,544 random programs.
-- `specialize` may lose a refutation, in Allegro too (`survey/refusal.ts`).
+- `specialize` may lose a refutation (`survey/refusal.ts`). It is Allegro's B-232, being worked on there.
+- A long text that is joined and not read costs more steps compiled than on the machine (`compile/MACHINE.md`, "Work on bits").
 
 ## Worth knowing
 

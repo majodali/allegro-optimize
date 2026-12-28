@@ -1,10 +1,6 @@
 // The kernel's interface.
 //
-// One of the three contracts between the two streams of the rebuild
-// (docs/plans/rebuild.md §8 rule 2): a change to this file is a pull
-// request of its own, merged by the maintainer.
-//
-// What it realises, from docs/plans/book-pass-inventory.md:
+// What it realises, from docs/ruled-decisions.md:
 //   "The kernel is passive"
 //   "What the kernel's interface offers"
 //   "No interface call writes a bare claim outcome"
@@ -18,16 +14,9 @@
 // this interface; what Allegro code may do is the kernel's primitives,
 // which are Part II's and are not stated here.
 //
-// One interface, `Kernel`, version 3. Until 2026-11-20 it was stated in
-// two versions, `Kernel` and `Kernel2`. Version 2 is the two made one,
-// with four older forms removed: the names `Kernel2` and
-// `CreateKernel2`; `scope()` and the scope argument of `evaluate`;
-// `fill` that only records unless told otherwise; and `steps` given to
-// `advance`. On 2026-12-02 the call `check` was removed, as ruled on
-// 2026-11-29: a check is `evaluate` with `speculative`, and whoever asks
-// goes over what the result lists as untouched.
-// Version 3, of 2026-12-03, adds one kernel primitive, `apply`, and
-// changes no call here: docs/records/book-pass/kernel-apply.md.
+// One interface, `Kernel`, version 3. A check is `evaluate` with
+// `speculative`: whoever asks goes over what the result lists as
+// untouched.
 //
 // The kernel is passive. Creating one does nothing but create it. It
 // reads no file, no text, no environment and no clock. Every effect a
@@ -129,7 +118,7 @@ export type PrimitiveDeclaration =
  * limit cannot be continued by this kernel: evaluating the expression
  * again starts again, and performs again any effect already performed.
  *
- * A count of steps is given in two ways (ruled on 2026-11-20).
+ * A count of steps is given in two ways.
  *
  * A budget, `steps`, bounds the whole work of an evaluation and is never
  * filled up again. The budget given to `evaluate` is the evaluation's:
@@ -146,8 +135,7 @@ export type PrimitiveDeclaration =
  * on, and the next call of `advance` goes on with it. A slice never
  * changes what happens, only when. The kernel pauses at the first point
  * it can after the slice is spent, so a call may count a few steps more
- * than its slice. The reference kernel has no slices and ignores this
- * field.
+ * than its slice.
  */
 /** What bounds one call of `advance` or `fill`: a slice, and nothing else. */
 export interface Slice {
@@ -182,9 +170,7 @@ export interface Limits {
    * pause: anywhere else the call is refused. A value the paused run
    * has not evaluated, and that the expression needs, is evaluated for
    * the expression and not kept, so the run goes on in the steps it
-   * would have taken. The reference kernel never pauses, and refuses it.
-   * Since 2026-12-11 (docs/records/book-pass/told-to-an-observer.md,
-   * sections 12.4 and 14).
+   * would have taken.
    */
   readonly within?: number;
 }
@@ -292,14 +278,13 @@ export interface Result {
   /** The number of steps spent. */
   readonly steps: number;
   /**
-   * The depth of the evaluation: the most calls it kept waiting at once. The machine gives
-   * it. The reference kernel does not: its calls wait on the host's stack. It is a measure
+   * The depth of the evaluation: the most calls it kept waiting at once. It is a measure
    * for comparing two ways of writing one thing, and no limit is set on it.
    */
   readonly depth?: number;
   /**
-   * Present where the call specialized a function: what every `specialize` of the call took together
-   * (docs/records/book-pass/conforming-type.md section 7). `calls` is the specializations asked for,
+   * Present where the call specialized a function: what every `specialize` of the call took together.
+   * `calls` is the specializations asked for,
    * not counting one begun inside another; `steps` is what they spent, and is part of `steps` above;
    * `instances` is the specialized instances made, those of a function made in a body among them;
    * `parts` is the expressions left in the functions that were made, each counted once, before a function is
@@ -375,12 +360,10 @@ export interface Advance {
   /**
    * "complete": everything that was ready has been evaluated again.
    * "limit": the kernel reached a limit of its own in the middle of the
-   * call: its host's stack. The reference kernel evaluates on it, and
-   * meets it where a function calls itself a thousand or so deep. The
-   * machine evaluates off it; it meets it only where an expression is
-   * nested some thousands deep in its own arguments, in the walks that
-   * are not evaluation. An evaluation whose budget is spent does not end
-   * the call: see `limited`.
+   * call: its host's stack. The kernel evaluates off it; it meets it
+   * only where an expression is nested some thousands deep in its own
+   * arguments, in the walks that are not evaluation. An evaluation
+   * whose budget is spent does not end the call: see `limited`.
    * "paused": the call's slice was spent, or the observer asked for a
    * pause; call `advance` again to go on.
    */
@@ -533,12 +516,8 @@ export interface Place {
  *             condition, a function nothing called, a value nothing
  *             read. It is one entry of the result's `refutations`, told
  *             when it is found.
- *   "specializing" one thing the specializer did (`Specializing`). Added
- *             on 2026-12-09; it changes no call and no other kind. The
- *             machine tells it; the reference kernel tells none.
- * `steps` on every kind, `arguments`, "result" and "bound" were added on
- * 2026-12-10 (docs/records/book-pass/told-to-an-observer.md). A run takes
- * the same steps with a host listening as without.
+ *   "specializing" one thing the specializer did (`Specializing`).
+ * A run takes the same steps with a host listening as without.
  */
 export type Observed =
   | { readonly kind: "branch"; readonly part: Value; readonly at?: Place; readonly ahead: boolean; readonly steps: number; readonly taken: "then" | "else" | "both" | "neither" }
@@ -553,12 +532,10 @@ export type Observed =
 /**
  * A fact as a host is told it: what it is about, as that was left, the values known of it, and the field where
  * it is a fact of a field. `values` is a set: what it is about has one of them, and which is not known where
- * there are two or more (docs/records/book-pass/conforming-type.md, section 20). `value` is one of `values`,
- * and is kept only until every reader reads `values`.
+ * there are two or more.
  */
 export interface FactTold {
   readonly about: Value;
-  readonly value: Value;
   readonly values: readonly Value[];
   readonly field?: string;
 }
@@ -578,14 +555,12 @@ export interface ArgumentTold {
 /**
  * One thing the specializer did. An instance is told by its number, from
  * 1, among the instances of the specialization it was made in; `begun`
- * and `ended` enclose a specialization, and one may be told inside
- * another: a function written in a body, specialized where it was made.
+ * and `ended` enclose a specialization.
  *   "begun"    a specialization began: of `function`, with `allowed` steps.
  *   "ended"    it ended. "made": a function was made, and `made` is that
- *              function (added 2026-12-11). "limit": the steps
- *              did not cover it. "as written": a function written in a
- *              body did not fit its steps or was refuted, and stays as
- *              written. "refuted": the body is refuted whatever it is given.
+ *              function. "limit": the steps
+ *              did not cover it. "refuted": the body is refuted whatever
+ *              it is given.
  *   "met"      a call of a function being opened, or of an instance
  *              written out, was met under `conditions` conditions not
  *              decided. `arguments` says what is known of each.
@@ -608,7 +583,7 @@ export interface ArgumentTold {
  *              function's body: a value used twice is one value in it.
  *              Where the instance is a loop split from the paths that end
  *              it, `left` is the loop. "again" carries what the first
- *              evaluation left. Added 2026-12-11.
+ *              evaluation left.
  *   "learnt"   a branch under a condition not decided, or a claim, put
  *              `facts` facts in force: `condition` came out `held`.
  *   "lapsed"   the facts the "learnt" of this `condition` and `held` put
@@ -627,7 +602,7 @@ export interface ArgumentTold {
  */
 export type Specializing =
   | { readonly what: "begun"; readonly function: Value; readonly allowed: number }
-  | { readonly what: "ended"; readonly function: Value; readonly outcome: "made" | "limit" | "as written" | "refuted"; readonly spent: number; readonly instances: number; readonly made?: Value }
+  | { readonly what: "ended"; readonly function: Value; readonly outcome: "made" | "limit" | "refuted"; readonly spent: number; readonly instances: number; readonly made?: Value }
   | { readonly what: "met"; readonly function: Value; readonly conditions: number; readonly arguments: readonly ArgumentTold[] }
   | { readonly what: "left"; readonly function: Value; readonly why: "written in the body" | "nothing known" | "knows nothing more" }
   | { readonly what: "sent"; readonly function: Value; readonly instance: number; readonly how: "made" | "made before" | "open"; readonly applies: readonly FactTold[]; readonly answered: boolean }
@@ -782,8 +757,7 @@ export interface Kernel {
    * nothing is waited for. A cell leaves this list when its answer comes,
    * when something comes to wait for it, or when nothing can reach the
    * value any more; when that last happens is the host's to say, and
-   * nothing a program does depends on it. The reference kernel keeps
-   * nothing of an argument that lost, and gives none.
+   * nothing a program does depends on it.
    */
   kept(): readonly Cell[];
 
@@ -815,14 +789,10 @@ export interface Kernel {
    * Once an evaluation comes out refuted, the call performs no further
    * effect: the evaluations still to be taken up stay for a later call. A
    * launcher that ends its phase at a refutation does not call again; one
-   * that goes on calls again, and what was held is done. The reference
-   * kernel also evaluates what is held ahead, and reports a refutation
-   * it finds there in the same call.
+   * that goes on calls again, and what was held is done.
    *
-   * The reference kernel takes up a whole evaluation, walked again from
-   * its top, so it counts again steps already counted. The variant that
-   * keeps its own stack takes a computation up at the point where it
-   * stopped.
+   * A computation is taken up at the point where it stopped: no step is
+   * counted twice.
    */
   advance(limits?: Slice): Advance;
   /**
@@ -868,8 +838,7 @@ export interface Kernel {
    * not evaluate, advance or fill from inside the call. Allegro code
    * never sees this.
    *
-   * Since 2026-12-11 the observer may answer `"pause"`
-   * (docs/records/book-pass/told-to-an-observer.md, sections 12 and 13).
+   * The observer may answer `"pause"`.
    * The machine then stops at the first point it can, as a spent slice
    * does: the call returns "paused" with `toldSince`, and `advance` goes
    * on. It does not stop inside a specialization, nor in any evaluation
@@ -878,8 +847,7 @@ export interface Kernel {
    * While an evaluation is paused, another `evaluate` is an evaluation of
    * its own: it runs to its end and leaves the paused one as it was, open
    * and advanced by `advance` as before (a host reads a text at a pause
-   * so, 2026-12-17). A second evaluation that pauses is not provided for.
-   * The reference kernel ignores the answer, as it ignores a slice.
+   * so). A second evaluation that pauses is not provided for.
    */
   observe(observer: ((seen: Observed) => void | "pause") | undefined): void;
   /**
@@ -889,7 +857,7 @@ export interface Kernel {
    * the machine keeps a call open only then. At a pause, the calls are
    * those of the evaluation that was paused, and `part` is the part
    * whose evaluation was begun last. With `all`, the names of the scopes
-   * around each call are given too. The reference kernel gives no calls.
+   * around each call are given too.
    */
   open(how?: { readonly all?: boolean }): Open;
   /**

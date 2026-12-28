@@ -10,7 +10,8 @@ import { programFiles, readUnder, runProgram } from "../next/corpus/allegretto.j
 import { emitTimed, flatInput, read, ROOT, SPEED_DIR, withInput, withSizes } from "../next/corpus/speed/programs.js";
 import { createKernelOf } from "./kernels.js";
 import type { Kernel, Observed, Value } from "../next/kernel/interface.js";
-import { machineWith, Needed } from "../next/kernel/machine.js";
+import { machineWith } from "../next/kernel/machine.js";
+import { Needed } from "../next/kernel/machine-enter.js";
 import { Lazy, Struct, type V } from "../next/kernel/values.js";
 import { launch } from "../next/launch/launcher.js";
 import { output, outputWrite } from "../next/launch/output.js";

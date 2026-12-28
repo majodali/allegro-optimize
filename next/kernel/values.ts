@@ -1,10 +1,7 @@
-// The representation both kernel variants share: the classes a value of
-// the kernel is an instance of, and the records an evaluation keeps.
-//
-// Whose: the kernel stream (lane R). Taken out of next/kernel/kernel.ts on
-// 2026-11-20 with no change (docs/plans/book-pass.md section 9).
+// The kernel's representation: the classes a value of the kernel is an
+// instance of, and the records an evaluation keeps.
 
-import type { Declaration, Place, PrimitiveDeclaration, Rest } from "./interface.js";
+import type { Place, PrimitiveDeclaration, Rest } from "./interface.js";
 
 // ---- The representation --------------------------------------------------
 
@@ -178,8 +175,7 @@ export class CellV {
  * a structure of two entries, the module's identity and the slot. The
  * kernel's mark is that it is of this class: that is how a kernel tells
  * a key from a structure with the same entries. A host reads the mark
- * as the field `kernel.key`. Making it a field with a rule is a later
- * chunk, by the ruling on chunk K17.
+ * as the field `kernel.key`.
  */
 export class Key {
   constructor(readonly module: string, readonly slot: number) {}

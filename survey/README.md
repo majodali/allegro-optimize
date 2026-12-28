@@ -6,7 +6,7 @@ Step 1 of the plan, run on 2026-12-19 on the kernel copied from Allegro (`UPSTRE
 
 ## Results
 
-Times are medians of five runs on the machine, Node 22, with `b225.patch` applied.
+Times are medians of five runs on the machine, Node 22, with the patch for B-225 applied, at the old pin (`e3f8088e`).
 
 | Function | Input | Written: ms, steps | Made: ms, steps | Specializing |
 |---|---|---|---|---|
@@ -20,7 +20,7 @@ Every function made gave the same answers as the one written, on every input tri
 
 ## Findings
 
-1. **The parser does not specialize on Allegro's kernel without the patch.** It spent every budget tried
+1. **The parser does not specialize on Allegro's kernel as it was at the old pin.** It spent every budget tried
    up to 200,000 steps. The cause is Allegro's backlog item B-225, filed there as reached by no case.
    `b225.ts` reaches it in a few lines. With the patch the parser is made in 1,807 steps.
 2. **Nothing made holds an effect, a cell, a key or a field.** The parser has no unknown callee.
@@ -32,9 +32,9 @@ Every function made gave the same answers as the one written, on every input tri
 4. **Specializing alone gains little.** Only typed squares got faster (about 2x). The parser
    made takes 12% fewer steps and 18% more time. The gain has to come from compiling.
 
-## The patch, applied here since 2026-12-19
+## The patch, applied here from 2026-12-19
 
-`b225.patch` keeps the count of undecided conditions with a value put off, and evaluates the
+Allegro has taken it since, with the case of `b225.ts` as a test, so it is no file here any more. It keeps the count of undecided conditions with a value put off, and evaluates the
 value under at least that count. Using exactly that count also works and leaves more code
 (2,264 steps, 1,206 parts against 1,031). On Allegro's own tests at the pinned commit, both
 gave the unpatched kernel's results in `kernel.test.ts`, `fields.test.ts`,

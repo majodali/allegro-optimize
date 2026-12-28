@@ -1,0 +1,156 @@
+// What may answer a call in place of the machine, and how the machine asks it.
+//
+// Added in allegro-optimize (UPSTREAM.md): Allegro has no such file.
+
+import type { Kernel, Rest } from "./interface.js";
+import { LimitReached, Refuted, Struct } from "./values.js";
+import type { Expr, Fn, Lazy, ScopeV, V } from "./values.js";
+import type { Ctl, Gen, MachineState, Parts, Step } from "./machine-state.js";
+import { Call, Signal } from "./machine-state.js";
+import type { Evaluation } from "./machine-evaluation.js";
+
+/**
+ * What may answer a call of a composed function in place of the machine (compile/enter.ts). It gives the answer;
+ * or an argument it needs that is not worked out, and it is asked again when that is; or nothing, and the machine
+ * evaluates the call. `written` is the function as written, `turn` how often it has been asked for this call.
+ * It may also ask that the machine evaluate the call so that it can be answered later, from a call inside it
+ * (`OpenedCall`), and then answer such a call in place of the one asked about (`TakenOver`).
+ */
+export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => V | Needed | OpenedCall | TakenOver | undefined;
+/** What the machine lends it. `structure` makes a structure the machine takes as one it evaluated. */
+export interface Lent {
+  structure(entries: Struct["entries"]): Struct;
+  /** The function as written that one was made from. */
+  writtenOf(fn: Fn): Fn;
+  /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
+  answered(claims: readonly (readonly [Expr, number])[], rests: readonly Rest[], steps: number): void;
+  /** How many steps a call may take now: none where those that came to nothing were as many as the budget. */
+  steps(): number;
+  /** Tells of steps that came to no answer. They are not the evaluation's, which takes others for the same. */
+  wasted(steps: number): void;
+  /** Ends the evaluation at its limit: the steps a call was given ran out. */
+  spent(): never;
+  /** True where nothing happened since a call was opened that evaluating it again would do twice: no effect, no claim decided, and nothing waits. */
+  untouched(call: OpenedCall): boolean;
+}
+export type Entering = (k: Kernel, lent: Lent) => Enter;
+export class Needed {
+  /** `givenUp` is called where the machine does not work it out, and evaluates the call. */
+  constructor(readonly value: Lazy, readonly givenUp: () => void) {}
+}
+/** A call the machine evaluates, that an `Enter` may answer while it is open. */
+export class OpenedCall {
+  /** True while the machine evaluates it. */
+  open = false;
+  /** What had happened, and the steps spent, when it was opened. */
+  happened = 0;
+  spent = 0;
+}
+/** The answer to a call that is open: what the machine did for it is dropped. `answered` is called where the answer takes its place. Thrown as far as that call's frame. */
+export class TakenOver {
+  constructor(readonly call: OpenedCall, readonly value: V, readonly answered: () => void) {}
+}
+/** Thrown where an argument worked out for an `Enter` came to an effect: only the machine's own order may perform it. */
+export class NotAhead {}
+
+/** Makes the part that asks. */
+export function makeEntered(m: MachineState) {
+  let ev!: Evaluation;
+  const answeredWith = (r: Exclude<ReturnType<Enter>, Needed>, scope: ScopeV, machine: () => Step): Step => {
+    if (r === undefined) return machine();
+    if (r instanceof TakenOver) throw r;
+    return r instanceof OpenedCall ? new Call(openedGen(r, { machine }, scope), undefined) : ev.evaluate(r, scope);
+  };
+  /** A call that something else may answer. `machine` evaluates it here. */
+  const entered = (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step): Step => {
+    const r = enter(fn, m.core.writtenOf(fn), given, 0);
+    if (!(r instanceof Needed)) return answeredWith(r, scope, machine);
+    const ctl: Ctl = {};
+    return ev.framed(enteredGen(enter, fn, given, scope, machine, r, ctl), ctl);
+  };
+  /** The frame may stand for a long loop, and does not keep what its first turn was given: neither how it starts nor its first step. */
+  const begun = (start: { machine: (() => Step) | undefined }): Call => {
+    const machine = start.machine as () => Step;
+    start.machine = undefined;
+    return ev.bounce(machine);
+  };
+  /** Evaluates a call in a frame of its own, which an answer to it can be thrown to. The steps the machine took until then were for nothing. */
+  const openedGen = function* (call: OpenedCall, start: { machine: (() => Step) | undefined }, scope: ScopeV): Gen {
+    [call.open, call.happened, call.spent] = [true, m.happened, m.spent];
+    let taken: TakenOver;
+    try {
+      return yield begun(start);
+    } catch (e) {
+      if (!(e instanceof TakenOver && e.call === call)) throw e;
+      taken = e;
+    } finally {
+      call.open = false;
+    }
+    m.wasted += m.spent - call.spent;
+    m.spent = call.spent;
+    taken.answered();
+    return ev.evaluate(taken.value, scope);
+  };
+  /**
+   * What is needed is worked out here, and only where that performs nothing and waits for nothing. Else the
+   * machine evaluates the call: it starts what a primitive takes together, and orders what is performed.
+   */
+  const enteredGen = function* (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step, first: Needed, ctl: Ctl): Gen {
+    const waits = new Refuted("it would wait", undefined);
+    let r: ReturnType<Enter> = first;
+    for (let turn = 1; r instanceof Needed; turn++) {
+      const { value: needed, givenUp }: Needed = r;
+      m.withoutEffects++;
+      ctl.onSuspend = () => waits;
+      try {
+        const s = ev.evaluate(needed, scope);
+        if (s instanceof Call) yield s;
+      } catch (e) {
+        if (!(e instanceof NotAhead || (e instanceof Signal && e.value === waits))) throw e;
+        givenUp();
+        return machine();
+      } finally {
+        m.withoutEffects--;
+        ctl.onSuspend = undefined;
+      }
+      if (!needed.done || needed.value instanceof Refuted) {
+        givenUp();
+        return machine();
+      }
+      r = enter(fn, m.core.writtenOf(fn), given, turn);
+    }
+    return answeredWith(r, scope, machine);
+  };
+
+  /** What the machine lends. */
+  const lent = (): Lent => ({
+    writtenOf: m.core.writtenOf,
+    steps: () => (m.wasted < m.budget ? m.budget - m.spent : 0),
+    wasted: (steps) => void (m.wasted += steps),
+    spent: () => {
+      m.spent = m.budget;
+      throw new LimitReached();
+    },
+    answered: (claims, rests, steps) => {
+      m.spent += steps;
+      rests.forEach(ev.rest);
+      if (claims.length > 0) m.happened++;
+      for (const [claim, times] of claims) m.core.decidedElsewhere(claim, times, [{ kind: "kernel", variant: m.variant }, ...rests]);
+    },
+    untouched: (call) => call.open && call.happened === m.happened,
+    structure: (entries) => {
+      const s = new Struct(entries);
+      m.core.built.add(s);
+      return s;
+    },
+  });
+  return {
+    /** Hands this part the others, and the one that answers. */
+    wire: (parts: Parts, entering: Entering | undefined, kernel: Kernel): void => {
+      ({ ev } = parts);
+      m.enter = entering?.(kernel, lent());
+    },
+    entered,
+  };
+}
+export type Entered = ReturnType<typeof makeEntered>;

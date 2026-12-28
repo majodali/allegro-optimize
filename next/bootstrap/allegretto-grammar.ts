@@ -1,37 +1,29 @@
-// The grammar of Allegretto (B-196 (the rebuild's acceptance side), chunk
-// Q5 (the first notation and the bootstrap), parts 2 and 4), as
-// next/ext/allegretto/forms.md §5 states it: the present tree's base
-// grammar with the standard language's productions removed, and seven
-// added.
+// The grammar of Allegretto, as next/ext/allegretto/forms.md §5 states
+// it: the base grammar of the earlier parser engine with the standard
+// language's productions removed, and seven added.
 //
-// The one file of the new tree that reaches the present tree. It uses the
-// present parser engine and nothing else of the present tree: no tree
-// builder, no evaluator. The exports it uses:
+// It reads with the earlier parser engine, whose three files are under
+// next/bootstrap/grammar2/ until the engine written in Allegro replaces
+// them (milestone 8). It uses no tree builder and no evaluator. The
+// exports it uses:
 //   - `buildLeftRecursiveBaseGrammar`, `ladderLevels`
-//                                 src/grammar2/base-grammar.ts
-//   - `getBaseGrammar`            src/grammar2/base-grammar.ts, read
-//                                 only, by the census
-//                                 (next/bootstrap/census.ts), to see what
-//                                 a present text uses
-//   - `parse`                     src/grammar2/engine.ts
+//                                 grammar2/base-grammar.ts
+//   - `parse`                     grammar2/engine.ts
 //   - `lit`, `regex`, `nonterm`, `seq`, `alt`, `rep`, `opt`
-//                                 src/grammar2/types.ts, the grammar
+//                                 grammar2/types.ts, the grammar
 //                                 constructors
-// The import is dynamic, by a computed path, so the new tree's typecheck
-// does not compile the present tree. The boundary is typed by the shapes
-// below, which are what this file reads and writes of a present grammar
-// value. The present tree is not changed.
+// The import is dynamic, by a computed path. The boundary is typed by the
+// shapes below, which are what this file reads and writes of a grammar
+// value.
 //
 // How the grammar is made. `buildLeftRecursiveBaseGrammar` returns a new
-// value on every call, in the specification form that the present
-// tree's own grammar extension edits (src/grammar2/fragments.ts). This
+// value on every call, in the specification form. This
 // file edits that value: it removes productions and alternatives by name,
 // adds productions built with the engine's own constructors, and then has
-// `ladderLevels` rewrite the precedence levels, as the present tree does
-// after its edits. The shared value `getBaseGrammar` returns is never
-// touched. After the edits every production still referred to must exist,
+// `ladderLevels` rewrite the precedence levels.
+// After the edits every production still referred to must exist,
 // and every removed one must be unreferenced; `allegrettoGrammar` checks
-// both and throws otherwise, so a change in the present base grammar
+// both and throws otherwise, so a change in the base grammar
 // shows here as an error and never as a silently different grammar.
 //
 // What it keeps of the base grammar: whitespace and comments, the
@@ -52,7 +44,8 @@
 // `none`, `error x`, `when`, `x instanceof T` and `type of x` are refused
 // by the parse and never read as names. A text may not hold `{`: with
 // interpolation removed, `"a{x}"` is refused rather than read as the
-// characters `a{x}`, which would give a present text a different meaning.
+// characters `a{x}`, which would give a text of the base grammar a
+// different meaning.
 //
 // What it adds (forms.md §5 and §6): the symbol literal `` `name ``; `++`,
 // on a level of its own between the comparisons and `+`; the statement
@@ -61,7 +54,7 @@
 // at the top level; and an entry `[k]: e` of a structure literal, whose
 // key is any expression, a key's name among them. `import NAME` takes the
 // lists of forms.md §2 "The module", `with a: e, b: f` and `without c, d`,
-// each comma-separated, in either order (chunk Q5, part 5). `use NAME`,
+// each comma-separated, in either order. `use NAME`,
 // with the same lists, is parsed so that the reader can refuse it with a
 // reason: its notation needs the parser engine written in Allegretto.
 // `use` is a reserved word, as forms.md §2 says; `with` and `without` are
@@ -69,16 +62,17 @@
 // forms.md §5 does not list. `sync` before an indented block, a form of
 // forms.md §2 "Bindings and blocks", is read wherever an indented block
 // may stand; `sync` is no keyword, and stays a name elsewhere. `then` is
-// no longer reserved, since forms.md §2 binds the kernel primitive `then`
-// to that name; the word of `if c then a else b` still reads as before.
+// not reserved, because forms.md §2 binds the kernel primitive `then`
+// to that name; the word of `if c then a else b` reads as in the base
+// grammar.
 //
 // The precedence, loosest first, is forms.md's: `|>`; `||`; `&&`; `==`
 // `!=`; `<` `>` `<=` `>=`; `++`; `+` `-`; `*` `/` `%`; prefix `-` `!`;
 // application, `.` and `[ ]`. All binary operators group to the left.
 
-// ── The present grammar value, as this file reads and writes it ────────
+// ── The base grammar value, as this file reads and writes it ───────────
 
-/** A grammar rule (src/grammar2/types.ts `Rule`), as far as this file reads it. */
+/** A grammar rule (grammar2/types.ts `Rule`), as far as this file reads it. */
 export type Rule =
   | { readonly kind: "terminal"; readonly match: unknown; attrs?: RuleAttrs }
   | { readonly kind: "nonterm"; readonly name: string; attrs?: RuleAttrs }
@@ -98,14 +92,14 @@ interface Production {
   readonly attrs?: RuleAttrs;
 }
 
-/** A grammar value (src/grammar2/types.ts `Grammar`), as far as this file reads it. */
+/** A grammar value (grammar2/types.ts `Grammar`), as far as this file reads it. */
 export interface Grammar {
   readonly productions: Map<string, Production>;
   readonly start: string;
   readonly reserved: Map<string, Set<string>>;
 }
 
-/** The engine's parse tree (src/grammar2/types.ts `ParseTree`). */
+/** The engine's parse tree (grammar2/types.ts `ParseTree`). */
 export type ParseTree =
   | { readonly kind: "leaf"; readonly text: string; readonly range: SourceRange }
   | { readonly kind: "branch"; readonly tag?: string; readonly children: readonly ParseTree[]; readonly range: SourceRange }
@@ -123,7 +117,6 @@ export type ParseResult =
 
 interface Present {
   buildLeftRecursiveBaseGrammar(): Grammar;
-  getBaseGrammar(): Grammar;
   ladderLevels(g: Grammar): void;
   parse(g: Grammar, input: string): ParseResult;
   lit(text: string): Rule;
@@ -135,12 +128,11 @@ interface Present {
   opt(item: Rule): Rule;
 }
 
-const SRC = new URL("../../src/grammar2/", import.meta.url);
+const SRC = new URL("./grammar2/", import.meta.url);
 const load = async (file: string): Promise<Record<string, unknown>> => (await import(new URL(file, SRC).href)) as Record<string, unknown>;
 const [baseModule, engineModule, typesModule] = await Promise.all([load("base-grammar.js"), load("engine.js"), load("types.js")]);
 const present = {
   buildLeftRecursiveBaseGrammar: baseModule.buildLeftRecursiveBaseGrammar,
-  getBaseGrammar: baseModule.getBaseGrammar,
   ladderLevels: baseModule.ladderLevels,
   parse: engineModule.parse,
   lit: typesModule.lit,
@@ -277,7 +269,7 @@ function addProduction(g: Grammar, name: string, rule: Rule): void {
   g.productions.set(name, { name, rule });
 }
 
-/** Builds Allegretto's grammar: a new value on every call, never shared with the present tree. */
+/** Builds Allegretto's grammar: a new value on every call, shared with nothing. */
 export function allegrettoGrammar(): Grammar {
   const { lit, regex, nonterm, seq, alt, rep, opt } = present;
   const g = present.buildLeftRecursiveBaseGrammar();
@@ -355,8 +347,8 @@ export function allegrettoGrammar(): Grammar {
   // primitive to it. The base grammar reserves it; nothing reads it as a name where the word is due.
   const keywords = g.reserved.get("keywords");
   if (keywords === undefined || !keywords.delete("then")) throw new Error("the present base grammar does not reserve then");
-  // `use` is a reserved word, as `import` is, and no name (forms.md §2, by the maintainer's ruling of
-  // 2026-12-04: Allegretto reserves the seven words its own forms need). The base grammar has no such word.
+  // `use` is a reserved word, as `import` is, and no name (forms.md §2:
+  // Allegretto reserves the seven words its own forms need). The base grammar has no such word.
   keywords.add("use");
 
   // Every reference resolves, and nothing removed is still referred to.
@@ -382,30 +374,5 @@ export function parseAllegretto(text: string): ParseResult {
   return present.parse(cached, text);
 }
 
-const TYPED = new Set(["binding", "export_binding", "fn_decl", "export_fn_decl", "typed_param", "lambdaN"]);
-
-/**
- * The tags of the parse tree the present base grammar gives a text, or
- * undefined where it does not parse. For the census: which forms of the
- * present surface a text uses. A type annotation, which has no tag of its
- * own, is added as the tag "type annotation". The present grammar value is
- * read, never changed.
- */
-export function presentTags(text: string): Set<string> | undefined {
-  const r = present.parse(present.getBaseGrammar(), text);
-  if (!r.ok) return undefined;
-  const tags = new Set<string>();
-  const walk = (t: ParseTree): void => {
-    if (t.kind !== "branch") return;
-    if (t.tag !== undefined) tags.add(t.tag);
-    // A type annotation has no tag of its own: it is the `: T` part of one of these.
-    if (t.tag !== undefined && TYPED.has(t.tag) && t.children.some((c) => c.kind === "branch" && c.tag === undefined && c.children.some((d) => d.kind === "leaf" && d.text === ":")))
-      tags.add("type annotation");
-    t.children.forEach(walk);
-  };
-  walk(r.tree);
-  return tags;
-}
-
-/** The tag the ladder gives a level's node (src/grammar2/base-grammar.ts `LADDER_TAG`). */
+/** The tag the ladder gives a level's node (grammar2/base-grammar.ts `LADDER_TAG`). */
 export const LADDER_TAG: string = String(baseModule.LADDER_TAG);

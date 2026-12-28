@@ -1,7 +1,7 @@
 # The machine calling compiled code
 
 **Status, 2026-12-24:** the user accepted the design. All five steps
-are built: `enter.ts`, `enter.test.ts`, and the hook in `next/kernel/machine.ts`.
+are built: `enter.ts`, `enter.test.ts`, and the hook in `next/kernel/machine-enter.ts`.
 
 ## Aim
 
@@ -13,8 +13,8 @@ Timings of whole programs are in `README.md`, under "Measured".
 
 ## Where the machine hands over
 
-One place: `machine.ts`, where a call of a composed function opens its body in a run
-(`if (fn instanceof Fn)`, then `if (!ahead)`). The machine evaluates the call itself, as now, when:
+One place: `machine-evaluation.ts`, where a call of a composed function opens its body in a run
+(`if (fn instanceof Fn)`, then `if (!m.ahead)`). The machine evaluates the call itself, as now, when:
 
 - it evaluates ahead of a run: a check, or `specialize`;
 - an observer listens, since compiled code tells it nothing;
@@ -144,8 +144,9 @@ entered and each turn of a loop, and the machine adds them to its own when the c
 
 - **Fewer than on the machine**, which counts each operation: the loop of 100,000 turns takes 100,017 steps, and 500,019 on
   the machine. So a program that fits its budget there fits it here. The tests check that no program and no function they
-  run takes more. The exception is a call that is refuted: it may take a step or two more, as compiled
-  code may ask for an argument that the machine, met by the refutation first, leaves.
+  run takes more. There are two exceptions. A call that is refuted may take a step or two more, as compiled
+  code may ask for an argument that the machine, met by the refutation first, leaves. And a long text joined and never read
+  may take many more ("Work on bits", below).
 - **When the steps run out, the evaluation ends at its limit.** The machine does not try the call again. So a program
   in which one part refuses and another does not end may end at its limit where the machine finds the refutation.
 - **Work that is not answered is not charged**, as the machine does it again and counts it: a call started again for an
@@ -153,7 +154,9 @@ entered and each turn of a loop, and the machine adds them to its own when the c
   evaluation. So the work done is at most about three times the budget.
 - **Work on bits.** Comparing texts of one length costs a step for each 64 bits, and copying a list one for each 64 entries, as on the
   machine. The machine charges a joined text when it is read, which compiled code cannot see. So a text of more
-  than 1,024 bytes is charged when it is joined, a step for each 64 bytes of the shorter part. A long text that is
+  than 1,024 bytes is charged when it is joined, a step for each 64 bytes of the shorter part. So a program that joins long texts and reads little of
+  them may end at a limit that it keeps to on the machine: a text of 1,024 bytes doubled 20 times takes 40 steps there, and compiled it
+  passes 1,000. A long text that is
   grown and read at each turn costs less than the work it is.
 - **What it costs in time:** about 5% on the bare loop, and nothing that shows for the parser, halving or whole programs.
 

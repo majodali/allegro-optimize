@@ -14,7 +14,7 @@
 # The repository is only read. The copy goes in a new temporary folder, which is removed at the end.
 set -euo pipefail
 from="${1:-https://github.com/majodali/allegro.git}"
-pin=e3f8088e31de304732ae7d1f92b304212858e356
+pin=0961dd8630b464c9acfb8bfe6305433d36aaacd8
 here="$(cd "$(dirname "$0")/.." && pwd)"
 work="$(mktemp -d)"
 trap 'rm -rf "$work"' EXIT
@@ -23,12 +23,12 @@ git clone --quiet --no-checkout "$from" "$work/allegro"
 cd "$work/allegro"
 git checkout --quiet --detach "$pin"
 ln -s "$here/node_modules" node_modules
-# The files of the kernel that are changed here (UPSTREAM.md).
-cp "$here"/next/kernel/{machine,values,core,create}.ts next/kernel/
+# The kernel as it is here, with the files that are changed (UPSTREAM.md).
+cp "$here"/next/kernel/*.ts next/kernel/
 cp -r "$here/compile" "$here/oracle" .
 rm -rf next/corpus/allegretto/m[1-3]
 
-records="$here/dist/m4-$({ echo "$pin"; cat next/kernel/{machine,values,core}.ts; } | git hash-object --stdin)"
+records="$here/dist/m4-$({ echo "$pin"; cat "$here"/next/kernel/*.ts; } | git hash-object --stdin)"
 if [ -d "$records" ]; then mkdir -p dist && cp -r "$records" dist/next-built
 else
   echo "making the records of the standard language, which takes minutes"

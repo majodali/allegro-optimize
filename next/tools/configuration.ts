@@ -1,15 +1,6 @@
-// A configuration from its sources (B-196 (the rebuild's acceptance side),
-// chunk Q13 (check and run as configurations, and what a result holds),
-// part 2, docs/plans/rebuild-acceptance.md §5; part 3, for the setting
-// `phases`, and part 5, for check as a check phase and for check then run;
-// chunk Q16 (the capabilities the launchers ship), part 3, for the check
-// capabilities; chunk Q13, part 6, for the test phase; chunk Q13, for the
-// environment removed as a source; chunk Q13, part 7, for the setting
-// `check`; chunk Q11 (a text in the standard language, read by the
-// engine), for the setting `language`). It closes B-059 (the project root
-// file) as far as this part goes.
+// A configuration from its sources.
 //
-// What it realises, from docs/plans/book-pass-inventory.md:
+// What it realises, from docs/ruled-decisions.md:
 //   "Configuration is all the information that determines an execution",
 //    as far as the settings below go
 //   "Configuration sources have a priority, and a result says which
@@ -21,15 +12,13 @@
 //    check and run: the setting `phases` (`shapeOf`), with the values
 //    check alone, run alone, and check then run. Export is not built. The
 //    decision has check evaluate "with no capability but the loader's";
-//    the maintainer's words of 2026-11-21 give it the check capabilities
-//    too (`CHECK_CAPABILITIES`), which the check hands as not needed. The
-//    decision's wording is the kernel stream's to amend
+//    here check is given the check capabilities
+//    too (`CHECK_CAPABILITIES`), which the check hands as not needed
 //   "Check reaches every claim": check is a check phase (`Phase.check` of
 //    next/launch/launcher.ts), evaluations the launcher makes with
 //    `speculative`, which leaves every input unknown. "The phase chooses
 //    which of those are evaluated too, by the project's configuration":
-//    the setting `check`. Running tests, the
-//    third of the phases of a check by the note of 2026-11-23, is the test
+//    the setting `check`. Running tests is the test
 //    phase (`Phase.test`): `test` alone, or `check, test`
 //    (`TEST_PHASE_VALUES`)
 // "A full configuration is a model, evaluated in a first phase" is a design
@@ -42,9 +31,6 @@
 //   later    a list of such records, one for each later phase;
 //   ceiling  the names of the capabilities granted;
 //   restore  the builder whose stored outcomes are accepted;
-//   kernel   the kernel variant's name, one of `KERNEL_VARIANTS` of
-//            next/kernel/create.ts, which the commands check
-//            (`variantFinding` of next/launch/kernel-variant.ts);
 //   phases   the shipped phases to apply, in order (`PHASE_VALUES` and
 //            `TEST_PHASE_VALUES`): `run` alone, `check` alone, `check,
 //            run`, `test` alone, or `check, test`. Check is a check
@@ -78,14 +64,12 @@
 //            wait for the form in Allegro;
 //   language the language a text is read in, `allegretto` or `standard`
 //            (`LANGUAGES` of next/launch/language.ts), which the commands
-//            check (`languageFinding`), as they check `kernel`. The
+//            check (`languageFinding`). The
 //            launcher's default is `standard` (`DEFAULT_LANGUAGE`).
 //
 // The sources, highest first (`SOURCES`): the command line, the project's
 // file, what is built into the launcher. No setting comes from the
-// environment: the maintainer ruled on 2026-11-23 "Let's standardize on
-// command line only", and on 2026-11-25 that this removes the variable of
-// the environment that set the step budget. A setting is
+// environment. A setting is
 // taken whole from the highest source that sets it. `inputs` is merged by
 // input name: each input comes from the highest source that supplies it.
 // Which source may set what is one table (`MAY_SET`). A setting found in a
@@ -114,7 +98,7 @@ import type { Configuration, ConfigurationSource, Inputs, Phase, Plain, SourceNa
 import { CHECK_NAMES, checkFinding, type CheckSettings } from "../launch/checks.js";
 
 /** The settings, in the order a result lists them. */
-export const SETTINGS = ["steps", "inputs", "later", "ceiling", "restore", "kernel", "phases", "check", "language"] as const;
+export const SETTINGS = ["steps", "inputs", "later", "ceiling", "restore", "phases", "check", "language"] as const;
 export type Setting = (typeof SETTINGS)[number];
 
 /** The sources, highest first. */
@@ -127,7 +111,6 @@ export const MAY_SET: Readonly<Record<Setting, readonly SourceName[]>> = {
   later: SOURCES,
   ceiling: ["command line", "launcher"],
   restore: ["command line", "launcher"],
-  kernel: ["command line", "launcher"],
   phases: SOURCES,
   check: SOURCES,
   language: SOURCES,
@@ -139,7 +122,7 @@ export type ShippedPhase = "check" | "run" | "test";
 /** The values of the setting `phases` that run the program, each a list of shipped phases in order. */
 export const PHASE_VALUES: ReadonlyArray<readonly ShippedPhase[]> = [["run"], ["check"], ["check", "run"]];
 
-/** The values of the setting `phases` that run the tests of a test module (chunk Q13, part 6). */
+/** The values of the setting `phases` that run the tests of a test module. */
 export const TEST_PHASE_VALUES: ReadonlyArray<readonly ShippedPhase[]> = [["test"], ["check", "test"]];
 
 /** Every value of the setting `phases` that is built, in the order a finding names them. */
@@ -152,7 +135,7 @@ const BUILT: ReadonlyArray<readonly ShippedPhase[]> = [...PHASE_VALUES, ...TEST_
  * answers the empty structure. A run supplies it with the rest. A check
  * capability gives a program nothing and performs no effect
  * the program can see, so leaving its calls out changes nothing checking
- * or running computes (the maintainer, 2026-11-21). Today it is the
+ * or running computes. Today it is the
  * check-output capability alone, `report` (next/launch/report.ts).
  */
 export const CHECK_CAPABILITIES: readonly string[] = ["report"];
@@ -167,7 +150,6 @@ export interface Settings {
   readonly later?: readonly Inputs[];
   readonly ceiling?: readonly string[];
   readonly restore?: string;
-  readonly kernel?: string;
   /** The phases to apply, by name, in order. */
   readonly phases?: readonly string[];
   /** The settings of the shipped checks, by name, each value as written (`CHECK_SETTINGS` of next/launch/checks.ts). */
@@ -184,8 +166,6 @@ export type Resolved =
       readonly ok: true;
       /** The launcher's configuration. A ceiling no source sets grants nothing. */
       readonly configuration: Configuration;
-      /** The kernel variant's name, where a source sets it. The launcher's `Configuration` has no place for it. */
-      readonly kernel?: string;
       /** The language's name, where a source sets it. The launcher's `Configuration` has no place for it: a text is read before the launch. */
       readonly language?: string;
       /** The settings of the shipped checks that a source sets, each from the highest source that sets it. The launcher is handed the checks, not these. */
@@ -305,7 +285,6 @@ export function resolve(sources: Sources): Resolved {
   const later = from("later");
   const ceiling = from("ceiling");
   const restore = from("restore");
-  const kernel = from("kernel");
   const phases = from("phases");
   const language = from("language");
   const shape = shapeOf(phases?.value, inputSources.length === 0 ? undefined : inputs, later?.value, ceiling?.value ?? []);
@@ -338,7 +317,6 @@ export function resolve(sources: Sources): Resolved {
   return {
     ok: true,
     configuration,
-    ...(kernel === undefined ? {} : { kernel: kernel.value }),
     ...(language === undefined ? {} : { language: language.value }),
     check: check as CheckSettings,
     sources: [
@@ -347,7 +325,6 @@ export function resolve(sources: Sources): Resolved {
       ...entry("later", later),
       ...entry("ceiling", ceiling),
       ...entry("restore", restore),
-      ...entry("kernel", kernel),
       ...entry("phases", phases),
       ...checkSources,
       ...entry("language", language),
@@ -423,7 +400,6 @@ export function readProjectFile(file: string, text: string): SourceRead {
         else findings.push(`${file}: check is not an object from a check setting's name to its value, written as a JSON string`);
         break;
       case "restore":
-      case "kernel":
       case "language":
         if (typeof v === "string") settings[key] = v;
         else findings.push(`${file}: ${key} is not a name`);

@@ -1,13 +1,17 @@
 # Allegro-Optimize: compile specialized Allegretto functions, JavaScript first
 
-**Baseline:** Allegro's new tree (`next/`) at `e3f8088e`. The kernel to speed up is `next/kernel/machine.ts`.
+**What this is:** an experiment, to show what compiling gains. It need not stay close to Allegro. What proves good is carried over
+to Allegro by hand, by that project, and nothing is merged.
+
+**Baseline:** Allegro's new tree (`next/`) at `0961dd86`, and at `e3f8088e` until 2026-12-28 (`REPIN.md`). The kernel to speed up is the
+machine, `next/kernel/machine.ts` and its parts.
 
 ## What I measured (Node 22, this machine)
 - 100,000-turn integer loop: machine 1,167 ms; JavaScript BigInt 2.5 ms; JavaScript numbers 0.08 ms; Wasm i64 0.033 ms. The JavaScript loops had no overflow handling or step budget.
 - Toy parser, 64 terms: machine 1,215 ms; TypeScript parser for the same grammar about 2.2 ms. Its tree differs slightly, so this is a rough ceiling.
 
 ## Decided
-- **Code base:** copy only what we need from Allegro, pinned at `e3f8088e`. Start from `next/kernel` and `next/prims`. Allegro stays untouched.
+- **Code base:** copy only what we need from Allegro, pinned at one commit (`UPSTREAM.md`). Start from `next/kernel` and `next/prims`. Allegro stays untouched.
 - **First scope:** pure functions, no cells, arguments that can be fully evaluated eagerly.
 - **Goals:** the specialized parser and typed programs.
 - **Step counts:** ignored until the system worked. Compiled code now keeps to a budget, counting fewer steps than the machine (`compile/MACHINE.md`).
@@ -22,7 +26,7 @@
 ## Steps
 1. **Survey (done; results in `survey/README.md`):**
    - Everything left is pure. The loop and typed programs specialize in milliseconds.
-   - The parser never finishes specializing: Allegro's B-225. A small trial patch fixes it.
+   - The parser never finishes specializing: Allegro's B-225. A small trial patch fixes it. (Allegro has taken it since.)
    - Eager evaluation alone is not safe for the parser: a repetition's call to itself is bound before the test that ends it.
    - Specializing alone gains little, except about 2x on typed squares.
    - **Agreed:** the patch is applied to our copy, and the parser now specializes.

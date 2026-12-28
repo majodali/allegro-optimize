@@ -11,7 +11,7 @@
 // claims it decides. Called by the machine it counts them (`told`).
 
 import type { Kernel, Limits, Rest, Value } from "../next/kernel/interface.js";
-import type { Lent } from "../next/kernel/machine.js";
+import type { Lent } from "../next/kernel/machine-enter.js";
 import { Bits, CellV, Fn, type Expr, KernelPrim, Lazy, NameRef, Prim, Quoted, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";

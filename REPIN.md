@@ -1,9 +1,12 @@
 # Moving to today's Allegro
 
-**Status, 2026-12-28: a draft for the user to decide on.** Nothing here has changed. The whole move was tried in a
-throwaway copy, and the figures are from that. The decisions asked for are at the end.
+**Status, 2026-12-28: agreed by the user, and done.** What follows is the plan as it was agreed; "Now" and "ours" in it speak of the
+time before the move. `UPSTREAM.md` tells what is changed in the copied files today.
 
-**Pinned now:** `e3f8088e` (2026-12-17). **Proposed:** `0961dd86` (2026-12-28).
+This project is an experimental prototype, and need not stay close to Allegro. The move was worth making once, to go on from
+a current kernel. Allegro carries over by hand what it wants from here.
+
+**Pinned before:** `e3f8088e` (2026-12-17). **Pinned since:** `0961dd86` (2026-12-28).
 
 ## Recommended
 
@@ -18,7 +21,7 @@ tests alone. Propose the compiler to Allegro later and whole, once two questions
   `-observer`. What it does is meant to be the same, step for step.
 - **`src/` is gone.** The three files of the first parser that are still needed are in `next/bootstrap/grammar2/`.
 - **Our two findings were taken up.** B-225 is mended there by our patch, with our case as a test. The refutation that
-  `specialize` may lose is filed as B-232, with no mend known.
+  `specialize` may lose is filed as B-232, and is being worked on there.
 - **Allegro waits for an answer from here.** B-233 holds back the splitting of `createCore` until it is decided whether this
   compiler comes over (decision 4).
 
@@ -106,10 +109,9 @@ Each ends with the whole suite and `m4` passing, and is a commit of its own.
 As the trial has run, this is one session's work. Waiting makes it dearer: Allegro changed the kernel's layout twice in
 these eleven days.
 
-## To decide
+## Decided by the user, 2026-12-28
 
-1. **Move to `0961dd86` now?** Recommended: yes, before the next feature, so that it is not ported twice.
-2. **Keep the reference kernel here for tests?** Recommended: yes, frozen.
-3. **Propose the compiler to Allegro now?** Recommended: not yet. First rule on the two questions about steps.
-4. **What to answer on B-233?** Recommended: "Not yet decided; split `createCore` whenever it suits." Our changes to `core.ts` are
-   about 24 lines, so a split costs us little. You would pass this on: nothing here writes to Allegro.
+1. Move to `0961dd86` now.
+2. Keep the reference kernel here, frozen, for tests alone.
+3. Do not propose the compiler to Allegro yet. First rule on the two questions about steps.
+4. On B-233, answer: "Not yet decided; split `createCore` whenever it suits."

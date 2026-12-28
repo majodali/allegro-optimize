@@ -1,6 +1,6 @@
 // The kernel variant "compiled": the machine, with compiled code answering the calls it can.
 //
-// The machine asks here at each call of a composed function in a run (`Enter` in next/kernel/machine.ts). It
+// The machine asks here at each call of a composed function in a run (`Enter` in next/kernel/machine-enter.ts). It
 // does not ask where it evaluates ahead, where an observer listens, inside an `attempt`, or under a slice.
 // What is not answered here the machine evaluates, as it would have. compile/MACHINE.md is the design.
 //
@@ -8,7 +8,8 @@
 // to compile and enter".
 
 import type { Kernel } from "../next/kernel/interface.js";
-import { machineWith, Needed, OpenedCall, TakenOver, type Entering } from "../next/kernel/machine.js";
+import { machineWith } from "../next/kernel/machine.js";
+import { Needed, OpenedCall, TakenOver, type Entering } from "../next/kernel/machine-enter.js";
 import { CellV, Expr, Fn, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 

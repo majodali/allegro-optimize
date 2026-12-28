@@ -1,6 +1,6 @@
 // Allegro's backlog item B-225, reached by a small program: a value put off forgets how many
 // undecided conditions it was written under, so a function's call to itself in it is opened
-// without end. `survey/b225.patch` mends it, and is applied to the kernel here (`UPSTREAM.md`).
+// without end. It was mended here first, and Allegro has the mend since 2026-12-28.
 //
 //   npx tsx survey/b225.ts
 
