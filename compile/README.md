@@ -58,6 +58,13 @@ else c.reason;                       // why it stays on the machine
   compiler can read it.
 - A field must be registered before a function that writes it is compiled: its writer is found by its name.
 
+## Structures with many keys
+
+- One with up to 16 keys (`MANY` in `runtime-js.ts`) is an object with a property for each. Putting an entry in copies it.
+- One with more is a `Table`: tables share their entries, and their keys, as lists do. So an entry goes in at the end without a copy, unless
+  another has been added there already. One put in place of another copies the entries, and is charged for it as on the machine.
+- Reading an entry by name takes about 10 ns from a table, and 5 from a small one. Each place that reads a name remembers where it was.
+
 ## Left to the machine
 
 - **Deep recursion.** The host's stack is about 1 MB. `spell` over 4,096 letters does not fit. On the variant `compiled`
@@ -179,6 +186,9 @@ Primitives as values, and what is worked out early because it is at hand: of 26 
 it. The other ten change no answer: they cost time, or leave more to the machine. 450 programs made at random hand small functions and
 primitives about, with arguments that refuse and are not all needed; 4,500 more, by a throwaway script, agreed too.
 
+Structures with many keys: of 22 faults, 17 are caught, two of them by tests added for it. Of the other five one changes nothing, and four only cost
+time or a step. The whole suite also passed with the limit set to 1 key, so that nearly every structure with keys is a table.
+
 ## Measured
 
 `npm run bench`, 2026-12-20, Node 22, with nothing beside it: the second of two runs, which agree
@@ -232,6 +242,14 @@ make them where the machine evaluates:
 | 3,000 functions made and handed over | 110 ms | 133 ms | 123 ms |
 
 The machine's times are from the run beside the column "before". The other programs did not change by more than two runs differ.
+
+On 2026-12-28, before structures with many keys shared their entries, and after:
+
+| Program | Machine | Compiled code, before | Compiled code, now |
+|---|---|---|---|
+| a structure grown to 6,000 keys | 106 ms | 1,624 ms | 30 ms |
+
+Before, each entry put in copied all there were, and was not counted as steps. The parser did not change by more than runs differ.
 
 On 2026-12-26, before primitives were values and what is at hand was worked out early, and after:
 

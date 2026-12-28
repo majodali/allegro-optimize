@@ -58,6 +58,7 @@ const programs = {
   "typed letters, 2,048": withSizes(typed, { squares: 1, letters: 2048, halving: 1 }),
   "a sum 30,000 calls deep": "capability output\nsum(n) => if n == 0 then 0 else n + sum(n - 1)\noutput.write(int.text(sum(30000)))\n",
   "3,000 terms of an endless stream": "capability output\nfrom(n) => {head: n, tail: from(n + 1)}\nat(s, i) => if i == 0 then s.head else at(s.tail, i - 1)\noutput.write(int.text(at(from(1), 3000)))\n",
+  "a structure grown to 6,000 keys": "capability output\ngrow(i, s) => if i == 0 then s else grow(i - 1, put(s, symbol(\"k\" ++ int.text(i)), i))\noutput.write(int.text(count(grow(6000, []))))\n",
   "four short lines": "capability output\nf(x) => x * 3 + 1\ng(i, n) => if i > n then 0 else 1 + g(i + 1, n)\noutput.write(int.text(f(1)))\noutput.write(int.text(g(1, 10)))\n",
   "300 functions made, each called 200 times": "capability output\nsum(f, i, acc) => if i == 0 then acc else sum(f, i - 1, acc + f(i))\ngo(i) =>\n  output.write(int.text(sum((x) => x * i + 1, 200, 0)))\n  if i == 0 then 0 else go(i - 1)\ngo(299)\n",
   "300 functions made that call themselves 200 times": "capability output\ngo(i) =>\n  add(n, acc) => if n == 0 then acc else add(n - 1, acc + i)\n  output.write(int.text(add(200, 0)))\n  if i == 0 then 0 else go(i - 1)\ngo(299)\n",

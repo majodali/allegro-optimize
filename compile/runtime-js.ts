@@ -3,11 +3,14 @@
 //   an integer   a number, or a BigInt in the exact way      a truth     a boolean
 //   a float      a Float                                     a symbol    the kernel's own object
 //   a text       a string, one character from 0 to 255 a byte
-//   a structure  a Structure, its entries by property        a function  a Code
+//   a structure  a Structure, its entries by property,       a function  a Code
+//                or a Table where it has many
 // 64 bits may be held in any of three ways: as an integer, a float or a text of eight bytes. What
 // takes "any" treats the three alike, so it never matters which of them was made.
 
 export type Mode = "numbers" | "bigint";
+/** A structure with more keys than this is held as a Table. */
+export const MANY = 16;
 
 const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
@@ -39,7 +42,21 @@ function code(f, arity) { return f instanceof Code && f.arity === arity ? f.code
 // first of them, as many as its length. A longer list made from it may hold the same ones.
 class Structure {}
 class List extends Structure { constructor(items) { super(); this.items = items; this.length = items.length; } }
+// One with many keys, so that one that grows is not copied for each. Tables may share their items, as lists do, and
+// apart from that their keys: the names, the symbols, and the place of each name. Of all these the first are a table's
+// own, as many as its length.
+class Table extends Structure { constructor(shape, items, length) { super(); this.shape = shape; this.items = items; this.length = length; } }
+function shapeOf(names, keys) { return { names, keys, places: new Map(names.map((name, i) => [name, i])) }; }
+function placeOf(o, name) {
+  const at = o.shape.places.get(name);
+  return at !== undefined && at < o.length ? at : -1;
+}
+function entryIn(o, name) { return o instanceof Table ? o.items[placeOf(o, name)] : o[name]; }
 function forced(o, name) {
+  if (o instanceof Table) {
+    const at = placeOf(o, name);
+    return at < 0 ? R() : forced(o.items, at);
+  }
   let v = o[name];
   if (v === undefined) R();
   if (v instanceof Thunk) o[name] = v = force(v);
@@ -50,14 +67,14 @@ function get(o, k) {
   if (k instanceof Sym) return properties.has(k) ? forced(o, properties.get(k)) : R();
   const at = typeof k === "number" || typeof k === "bigint" ? Number(k) : -1;
   if (at < 0) R();
-  if (o instanceof List) return at < o.length ? forced(o.items, at) : R();
+  if (o instanceof List || o instanceof Table) return at < o.length ? forced(o.items, at) : R();
   return at < o.names.length ? forced(o, o.names[at]) : R();
 }
-function count(o) { return o instanceof List ? o.length : o instanceof Structure ? o.names.length : R(); }
+function count(o) { return o instanceof List || o instanceof Table ? o.length : o instanceof Structure ? o.names.length : R(); }
 function keyAt(o, place) {
   const at = Number(place);
   if (at < 0 || at >= count(o)) R();
-  return o instanceof List ? new List([]) : o.keys[at];
+  return o instanceof List ? new List([]) : (o instanceof Table ? o.shape : o).keys[at];
 }
 // A structure with some entries keyed and some not is the machine's.
 function added(o, k, v) {
@@ -71,15 +88,44 @@ function added(o, k, v) {
     return new List(items);
   }
   if (!(k instanceof Sym) || count(o) > 0 && o instanceof List) R();
-  const s = new Structure();
-  const [names, keys] = o instanceof List ? [[], []] : [o.names, o.keys];
-  for (const name of names) s[name] = o[name];
   const p = property(k);
+  if (o instanceof Table) return addedTo(o, k, p, v);
+  const [names, keys] = o instanceof List ? [[], []] : [o.names, o.keys];
+  if (names.length >= ${MANY}) {
+    // One put in place of another is charged where the items are copied for it.
+    if (!names.includes(p)) charge(names.length);
+    return addedTo(new Table(shapeOf([...names], [...keys]), names.map((name) => o[name]), names.length), k, p, v);
+  }
+  const s = new Structure();
+  for (const name of names) s[name] = o[name];
   const old = names.includes(p);
   s.names = old ? names : [...names, p];
   s.keys = old ? keys : [...keys, k];
   s[p] = v;
   return s;
+}
+function addedTo(o, k, p, v) {
+  const { length } = o;
+  const at = placeOf(o, p);
+  let { shape, items } = o;
+  // As with a list, the entry goes at the end of the same items where nothing has been added there yet.
+  if (at >= 0 || items.length !== length) {
+    charge(length);
+    items = items.slice(0, length);
+  }
+  if (at >= 0) {
+    items[at] = v;
+    return new Table(shape, items, length);
+  }
+  items.push(v);
+  // Another table with these keys may have added the same one already.
+  if (shape.names[length] !== p) {
+    if (shape.names.length !== length) shape = shapeOf(shape.names.slice(0, length), shape.keys.slice(0, length));
+    shape.names.push(p);
+    shape.keys.push(k);
+    shape.places.set(p, length);
+  }
+  return new Table(shape, items, length + 1);
 }
 // A call with the entries of a list as its arguments, evaluated or not. An entry with a key is none.
 function spread(f, l) {

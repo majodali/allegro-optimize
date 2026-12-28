@@ -147,6 +147,70 @@ test("entries are put in, and keys read, as the kernel does", () => {
   assert.equal(shown(s.k, answer.value, answer.refuted), shown(s.k, value(s.k, 300_000n), false));
 });
 
+test("a structure with many keys is as the kernel's, whatever shares its entries", () => {
+  const text = [
+    "forever(n) => forever(n + 1)",
+    "named(i) => symbol(\"k\" ++ int.text(i))",
+    "grow(i, n, s) => if i == n then s else grow(i + 1, n, put(s, named(i), i * 3))",
+    "sum(s, i, acc) => if i == count(s) then acc else sum(s, i + 1, acc + get(s, i))",
+    "export made(n) => grow(0, n, [])",
+    // Two that go on from one, with the same key and with others, and each again. The first is given once more when others have added to it.
+    "export parted(n) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  b = put(r, `x, 2)\n  c = put(r, `y, 3)\n  d = put(c, `x, 4)\n  [r, a, b, c, d, put(b, `y, 5), put(a, `z, 6), count(r), count(d), key(d, n), key(b, n), get(d, `x), r, a]",
+    // One put in place of another shares its keys: then each goes on by itself.
+    "export replaced(n, i) =>\n  r = grow(0, n, [])\n  a = put(r, named(i), 100)\n  b = put(a, `x, 1)\n  c = put(r, `y, 2)\n  d = put(a, `z, 3)\n  e = put(c, `x, 4)\n  [r, a, b, c, d, e, get(b, `x), get(e, `y), get(a, named(i))]",
+    // What another has added is not in this one.
+    "export absent(n) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  if count(a) > n then r.x else 0",
+    "export past(n) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  if count(a) > n then get(r, n) else 0",
+    // One place in the text reads the same name of several, where it stands elsewhere, or not at all.
+    "x_of(s) => s.x",
+    "export by_one(n) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  b = put(put(r, `y, 2), `x, 3)\n  [x_of(a), x_of(b), x_of(a), x_of(put(a, `x, 4)), x_of(b), x_of({x: 5})]",
+    "export by_one_absent(n, i) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  x_of(a) + x_of(if i == 0 then r else if i == 1 then put(r, `y, 2) else a)",
+    "export key_past(n) =>\n  r = grow(0, n, [])\n  a = put(r, `x, 1)\n  if count(a) > n then key(r, n) else `none",
+    "export unkeyed(n) => put(grow(0, n, []), [], 1)",
+    "export given(s, i) => [sum(s, 0, 0), get(s, named(i)), key(s, i), count(s), put(s, named(i), 7), put(s, `x, 8)]",
+    "export same_back(s) => s",
+    "export dotted(s) => s.k3 + s.k1",
+    "export unread(n, x) => count(put(put(grow(0, n, []), `a, forever(x)), `a, 1 / x))",
+    "export exact(n) => get(put(grow(0, n, []), `x, 9007199254740993 * n), `x)",
+    `export literal(x) => put({${Array.from({ length: 70 }, (_, i) => `l${i}: x + ${i}`).join(", ")}}, \`l5, 0)`,
+    "",
+  ].join("\n");
+  const sizes = [0n, 1n, 15n, 16n, 17n, 18n, 70n];
+  for (const name of ["made", "parted", "absent", "past", "key_past", "unkeyed", "exact", "by_one"]) both(text, name, sizes.map((n) => [n]));
+  both(text, "replaced", sizes.flatMap((n) => [0n, 14n, 15n, 16n, 40n].map((i) => [n, i])));
+  both(text, "unread", sizes.map((n) => [n, 0n]));
+  both(text, "by_one_absent", sizes.flatMap((n) => [0n, 1n, 2n].map((i) => [n, i])));
+  both(text, "literal", [[1n]]);
+  const all = sizes.map((n): Host => ({ entries: Object.fromEntries(Array.from({ length: Number(n) }, (_, i) => [`k${i}`, BigInt(i)])) }));
+  both(text, "given", all.flatMap((s) => [0n, 3n, 17n, 99n].map((i) => [s, i])));
+  for (const name of ["same_back", "dotted"]) both(text, name, all.map((s) => [s]));
+  const s = subject(text);
+  for (const [name, args] of [["parted", [70n]], ["replaced", [70n, 40n]], ["given", [all[6], 17n]], ["dotted", [all[6]]]] as const) assert.equal(s.same(name, s.compiled(name), args), "numbers", name);
+  assert.equal(s.same("exact", s.compiled("exact"), [70n]), "bigint");
+});
+
+test("a structure that grows by keys takes no copy for each, and copies are charged", () => {
+  const s = subject([
+    "grow(i, s) => if i == 0 then s else grow(i - 1, put(s, symbol(\"g\" ++ int.text(i)), i))",
+    "export f(n) => count(grow(n, []))",
+    "again(i, s) => if i == 0 then s else again(i - 1, put(s, `g1, i))",
+    "export g(n) => again(n, grow(6400, [])).g1",
+    "adds(i, s, acc) => if i == 0 then (if count(s) > 5 then acc else 0) else adds(i - 1, s, acc + s.g7)",
+    "export h(n) => adds(n, grow(100, []), 0)",
+    "",
+  ].join("\n"));
+  // With a copy for each this took minutes.
+  const answer = s.compiled("f").call([value(s.k, 50_000n)], STEPS);
+  assert.equal(answer.by, "numbers", answer.why);
+  assert.equal(shown(s.k, answer.value, answer.refuted), shown(s.k, value(s.k, 50_000n), false));
+  // What is read of one at hand is worked out at once, and does not pile up.
+  assert.equal(s.compiled("h").call([value(s.k, 100_000n)], STEPS).by, "numbers");
+  // One put in place of another copies the 6,400 there are: a step for each 64, which a budget ends.
+  const g = s.compiled("g");
+  assert.equal(g.call([value(s.k, 1_000n)], { steps: 6_500 + 1_000 * 90 }).ended, "limit");
+  assert.equal(g.call([value(s.k, 1_000n)], { steps: 6_500 + 1_000 * 102 }).by, "numbers");
+});
+
 test("a symbol is made from a text, and a text looked for at a place, as the kernel does", () => {
   const text = [
     "export named(t) => symbol(t)",

@@ -116,8 +116,11 @@ class Shared {
         `${name}.prototype.keys = [${ids.map((i) => `k${i}`).join(", ")}];`,
       ].join("\n")),
       ...[...this.read].map((i) => [
-        `function get${i}(o) { let v = o.$${i}; if (v === undefined) R(); if (v instanceof Thunk) o.$${i} = v = force(v); return v; }`,
-        `function seen${i}(o) { return o === undefined ? undefined : seen(o.$${i}); }`,
+        // Where it was in the last table read: a name keeps its place in keys that are shared.
+        `let in${i}, at${i} = -1;`,
+        `function tabled${i}(o) { if (!(o instanceof Table)) R(); if (o.shape !== in${i}) { at${i} = o.shape.places.get("$${i}") ?? -1; in${i} = at${i} < 0 ? undefined : o.shape; } return at${i} >= 0 && at${i} < o.length ? forced(o.items, at${i}) : R(); }`,
+        `function get${i}(o) { let v = o.$${i}; if (v === undefined) return tabled${i}(o); if (v instanceof Thunk) o.$${i} = v = force(v); return v; }`,
+        `function seen${i}(o) { return o === undefined ? undefined : seen(entryIn(o, "$${i}")); }`,
       ].join("\n")),
     ].join("\n");
   }

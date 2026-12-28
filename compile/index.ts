@@ -7,8 +7,8 @@
 // `compile` is for a host, `entry` for the machine (enter.ts). A host is answered with every entry of a
 // structure worked out. The machine is not: an entry nothing has read may never end, or be refuted.
 //
-// Not yet: compiled code counts no steps, so no budget ends it, and it tells no observer of
-// the claims it decides. Called by the machine it counts them (`told`).
+// Compiled code counts its steps, and a budget ends it (`Fuel`). Not yet: it tells no observer of the
+// claims it decides. Called by the machine it counts them (`told`).
 
 import type { Kernel, Limits, Rest, Value } from "../next/kernel/interface.js";
 import type { Lent } from "../next/kernel/machine.js";
@@ -17,7 +17,7 @@ import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
 import { Unsupported, type Func, type Kind } from "./ir.js";
 import { bytesText, callingOf, droppedByAll, lower } from "./lower.js";
-import { runtime, type Mode } from "./runtime-js.js";
+import { MANY, runtime, type Mode } from "./runtime-js.js";
 
 export interface Answer {
   readonly value: Value;
@@ -92,11 +92,15 @@ export const HANDED = "what it was handed is not compiled: ";
 interface Carried { readonly value: unknown; readonly name: Sym; readonly held: unknown; readonly rest: Carried | undefined; from: V | undefined }
 
 interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** What it was compiled to, where it was handed over. */ made?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
+/** The keys of a table, which others may share: its own are the first of them. */
+interface Keys { readonly names: string[]; readonly keys: Sym[] }
 /** The runtime (runtime-js.ts): the classes values are held in, and what reads them. */
 interface Runtime {
   readonly Thunk: new (f: () => unknown) => object;
   readonly Float: new (x: number) => { readonly x: number };
   readonly Structure: new () => { names?: string[]; keys?: Sym[]; [property: string]: unknown };
+  readonly Table: new (shape: Keys, items: unknown[], length: number) => { readonly shape: Keys; readonly items: unknown[]; readonly length: number };
+  readonly shapeOf: (names: string[], keys: Sym[]) => Keys;
   readonly List: new (items: unknown[]) => { readonly items: unknown[]; readonly length: number };
   readonly Code: new (code: (...args: unknown[]) => unknown, arity: number) => CodeValue;
   readonly F: (x: unknown) => unknown;
@@ -438,6 +442,7 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
     if (v.entries.every(([key]) => key === null)) return new made.List(v.entries.map(([, e]) => entry(e)));
     const keys = v.entries.map(([key]) => (key === null ? undefined : settled(key)));
     if (!keys.every((key) => key instanceof Sym)) return refuse();
+    if (keys.length > MANY) return new made.Table(made.shapeOf((keys as Sym[]).map(made.property), keys as Sym[]), v.entries.map(([, e]) => entry(e)), keys.length);
     const s = new made.Structure();
     s.keys = keys as Sym[];
     s.names = s.keys.map(made.property);
@@ -495,7 +500,9 @@ function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   if (typeof x === "string") return k.bits(Uint8Array.from(x, (c) => c.charCodeAt(0)));
   if (x instanceof Sym) return new Quoted(x) as unknown as Value;
   if (x instanceof made.Structure) {
-    const at: readonly (readonly [Sym | null, unknown])[] = x instanceof made.List ? x.items.slice(0, x.length).map((e) => [null, e] as const) : (x.keys as Sym[]).map((key, i) => [key, x[(x.names as string[])[i]]] as const);
+    const at: readonly (readonly [Sym | null, unknown])[] = x instanceof made.List ? x.items.slice(0, x.length).map((e) => [null, e] as const)
+      : x instanceof made.Table ? x.items.slice(0, x.length).map((e, i) => [x.shape.keys[i], e] as const)
+      : (x.keys as Sym[]).map((key, i) => [key, x[(x.names as string[])[i]]] as const);
     const s = built(at.map(([key, e]) => [key, entry(e)]));
     if (structure !== undefined && !made.fields) keep(s, x, at.map(([, e]) => e), made);
     return s as unknown as Value;
