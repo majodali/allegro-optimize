@@ -40,7 +40,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 122 of 122 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 124 of 124 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.

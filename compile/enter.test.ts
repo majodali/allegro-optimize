@@ -421,6 +421,40 @@ test("an attempt's budget is the machine's to count, and only that", () => {
   assert.equal(k.advance().ended, "complete");
   assert.ok(integer(k, r.value) > 45);
   assert.equal(enteredBy(k)!.answered, 1);
+
+  // What it calls after its wait is the machine's too, though compiled code could answer it.
+  const after = kernelOf("compiled");
+  const late = after.cell();
+  const g = exported(after, `${sum}export f(c, n) => count(attempt(if c == 1 then sum(n) else 0, 1000))\n`).get("f")!;
+  after.evaluate(after.expression(g, [late, value(after, 9n)]), STEPS);
+  after.fill(late, value(after, 1n));
+  assert.equal(after.advance().ended, "complete");
+  assert.equal(enteredBy(after)!.answered, 0);
+});
+
+test("an evaluation that ends at its limit leaves nothing to the next", () => {
+  const text = "spin(n) => spin(n + 1)\nsum(n) => if n == 0 then 0 else n + sum(n - 1)\nfirst(a, b) => a + b\nexport tried(n) => attempt(spin(n), 1000000)\nexport argument(n) => first(attempt(spin(n), 1000000), n)\nexport f(n) => sum(n)\n";
+  for (const ends of ["tried", "argument"]) {
+    const k = kernelOf("compiled");
+    const made = exported(k, text);
+    assert.equal(k.evaluate(k.expression(made.get(ends)!, [value(k, 1n)]), { steps: 1_000 }).ended, "limit");
+    const before = enteredBy(k)!.answered;
+    k.evaluate(k.expression(made.get("f")!, [value(k, 9n)]), STEPS);
+    assert.equal(enteredBy(k)!.answered, before + 1, ends);
+  }
+});
+
+test("a kernel says by its name whether compiled code may answer, and so does each claim it decides", () => {
+  const names = (["machine", "compiled"] as const).map((variant) => {
+    const k = kernelOf(variant);
+    const f = exported(k, "export f(n) =>\n  claim(n > 0)\n  n + 1\n").get("f")!;
+    const { claims } = k.evaluate(k.expression(f, [value(k, 9n)]), STEPS);
+    assert.equal(enteredBy(k)?.answered ?? 1, 1);
+    const said = claims.flatMap((c) => c.restsOn.flatMap((r) => (r.kind === "kernel" ? [r.variant] : [])));
+    assert.ok(said.length > 0 && said.every((v) => v === k.variant), `${said} of ${k.variant}`);
+    return k.variant;
+  });
+  assert.equal(names[1], `${names[0]}-compiled`);
 });
 
 test("a host that listens is told every call, and a slice still pauses", () => {

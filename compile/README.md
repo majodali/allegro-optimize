@@ -186,6 +186,10 @@ Primitives as values, and what is worked out early because it is at hand: of 26 
 it. The other ten change no answer: they cost time, or leave more to the machine. 450 programs made at random hand small functions and
 primitives about, with arguments that refuse and are not all needed; 4,500 more, by a throwaway script, agreed too.
 
+The hook in the machine, when it was moved to Allegro's new files (`REPIN.md`): of 38 faults, one or more in each changed place, 33 are caught, four of them by
+tests added for it. Of the other five, one lets more work come to nothing. Four take away safeguards that no program was found to need: what an effect or a wait
+does to a call that is open, a refuted argument, and the counts cleared at the start of an evaluation.
+
 Structures with many keys: of 22 faults, 17 are caught, two of them by tests added for it. Of the other five one changes nothing, and four only cost
 time or a step. The whole suite also passed with the limit set to 1 key, so that nearly every structure with keys is a table.
 
