@@ -4,6 +4,8 @@
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { programFiles, readUnder, runProgram } from "../next/corpus/allegretto.js";
 import { emitTimed, flatInput, read, ROOT, SPEED_DIR, withInput, withSizes } from "../next/corpus/speed/programs.js";
 import { createKernelOf } from "../next/kernel/create.js";
@@ -11,14 +13,14 @@ import type { Kernel, Observed, Value } from "../next/kernel/interface.js";
 import { machineWith, Needed } from "../next/kernel/machine.js";
 import { Lazy, Struct, type V } from "../next/kernel/values.js";
 import { launch } from "../next/launch/launcher.js";
-import { output } from "../next/launch/output.js";
+import { output, outputWrite } from "../next/launch/output.js";
 import { shipped } from "../next/prims/index.js";
 import { createCompiling, enteredBy } from "./enter.js";
 import { compile } from "./index.js";
-import { claimsDiffer, exported, shown, STEPS, value } from "./support.js";
+import { claimsDiffer, createLate, exported, shown, STEPS, value } from "./support.js";
 
 /** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-const kernelOf = (variant: string): Kernel => (variant === "compiled" ? createCompiling(0) : createKernelOf(variant));
+const kernelOf = (variant: string): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
 
 async function ran(text: string, variant: string, budget?: number) {
   let k: Kernel | undefined;
@@ -38,7 +40,10 @@ async function same(text: string) {
   assert.deepEqual(claimsDiffer(alone.claims, calling.claims), []);
   assert.ok(calling.steps <= alone.steps, `${calling.steps} steps, and ${alone.steps} on the machine alone`);
   assert.deepEqual((await ran(text, "compiled", alone.steps)).did, alone.did);
-  return { ...calling.entered!, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
+  const late = await ran(text, "late", alone.steps);
+  assert.deepEqual(late.did, alone.did);
+  assert.deepEqual(claimsDiffer(alone.claims, late.claims), []);
+  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
 }
 const program = (text: string): string => `capability output\n${text}\n`;
 
@@ -569,4 +574,55 @@ test("what comes back is used as the machine's own", async () => {
   ].join("\n")));
   assert.deepEqual(s.lines, ["3", "5", "19", "11", "2", "1"]);
   assert.ok(s.answered >= 6, `${s.answered}`);
+});
+
+test("compiled code takes over a call that is open on the machine", async () => {
+  // The parser is one call. The machine begins it, and compiled code answers it from a call inside it.
+  const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(16)), "late");
+  assert.ok(parser.entered!.takenOver >= 1);
+  assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(16)), "machine")).steps, "what the machine did for nothing is not charged");
+  const count = "count(n) => if n == 0 then 0 else 1 + count(n - 1)\n";
+  assert.ok((await same(program(`${SAY}${count}say(count(300))`))).takenOver >= 1);
+  // Not where doing it again would show: an effect inside the call, a claim it decided, an answer it waits for.
+  const effect = await same(program(`${SAY}told(n) =>\n  output.write(int.text(n))\n  n\n${count}f(a, n) => if n == 0 then a else f(a, n - 1) + count(9) * 0\nsay(f(told(5), 60) + count(told(40)))`));
+  assert.deepEqual(effect.lines, ["5", "40", "45"]);
+  const claims = await same(program(`${SAY}f(n) =>\n  claim(n >= 0)\n  if n == 0 then 0 else 1 + f(n - 1)\nsay(f(300))\nsay(f(200))`));
+  assert.equal(claims.takenOver, 0);
+  // A refutation is found by the machine, with its reason.
+  const refuted = await same(program(`${SAY}f(n) => if n == 0 then 1 / 0 else 1 + f(n - 1)\nsay(f(300))`));
+  assert.match(JSON.stringify(refuted.end), /division by zero/);
+  // What the call was given, and the machine was working out when it was taken over, is worked out all the same.
+  const given = await same(program(`${SAY}${count}both(a, b, n) => if n == 0 then a + b else both(a, b, n - 1)\nx = count(120)\nsay(both(x, count(90), 50))\nsay(x)`));
+  assert.deepEqual(given.lines, ["210", "120"]);
+  // An answer that comes to nothing is tried a few times, and no more: the entry b never ends.
+  const never = await ran(program(`${SAY}spin(n) => spin(n + 1)\nbox(n, i) => if i == 0 then {a: n, b: spin(n)} else box(n + 1, i - 1)\nsay(box(1, 2000).a)`), "late");
+  assert.deepEqual([never.did.lines, never.entered!.takenOver], [["2001"], 0]);
+});
+
+test("a long loop on the machine does not keep what its first turn was given", async () => {
+  // The loop writes lines, and so is never taken over. Its first turn is given a list of 30,000 entries, and those after it none.
+  const text = program(`${SAY}fill(l, n) => if n == 0 then l else fill(put(l, {}, n), n - 1)\nat(l, i) => if i == 0 || count(l) < 0 then count(l) else if i % 100 == 0 then tell(l, i) else at(if count(l) > 0 then [] else l, i - 1)\ntell(l, i) =>\n  say(i)\n  at(l, i - 1)\nsay(at(fill([], 30000), 550))`);
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const held = async (createKernel: () => Kernel): Promise<number> => {
+    const at: number[] = [];
+    collect();
+    const before = process.memoryUsage().heapUsed;
+    const { end } = await launch({
+      createKernel,
+      program: emitTimed(text).program,
+      configuration: { ceiling: ["output"] },
+      target: { capabilities: [{ definition: output.definition, create: () => [outputWrite(() => {
+        collect();
+        at.push(process.memoryUsage().heapUsed);
+      })] }], primitives: shipped },
+    });
+    assert.equal(end.kind, "completed");
+    return at[4] - before;
+  };
+  const machine = (): Kernel => createKernelOf("machine");
+  await held(machine);
+  // Nothing is ever paid for here, and so every call of a function that is the first of its calls waits.
+  const [alone, late] = [await held(machine), await held(() => createCompiling(1, 0, 0))];
+  assert.ok(late < alone + 10_000_000, `${late} bytes after 450 turns, and ${alone} on the machine alone`);
 });

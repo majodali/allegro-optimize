@@ -147,10 +147,14 @@ export function specialize(k: Kernel, f: Value, steps = 20_000n): Value | undefi
   return !r.refuted && r.ended === "complete" && k.kind(v) === "composed-function" ? v : undefined;
 }
 
+/** Calls begin on the machine here, and compiled code takes over what is open once a few more were made. */
+export const createLate = (): Kernel => createCompiling(1, 0, 5);
+
 /** A text in the kernels, and a function of it compiled. */
 export function subject(text: string) {
-  const [k, ref, calling] = [createKernelOf("machine"), createKernelOf("reference"), createCompiling(0)];
-  const [here, there, inside] = [exported(k, text), exported(ref, text), exported(calling, text)];
+  const [k, ref] = [createKernelOf("machine"), createKernelOf("reference")];
+  const callings = [createCompiling(0), createLate()].map((calling) => ({ calling, inside: exported(calling, text) }));
+  const [here, there] = [exported(k, text), exported(ref, text)];
   const compiled = (name: string): Compiled => {
     const c = compile(k, here.get(name)!);
     assert.ok(c.ok, c.ok ? "" : `${name}: ${c.reason}`);
@@ -163,7 +167,7 @@ export function subject(text: string) {
     const at = `${name}(${args.map((x) => (typeof x === "object" ? "{...}" : Object.is(x, -0) ? "-0" : String(x))).join(", ")}) by ${a.by}`;
     assert.equal(shown(k, a.value, a.refuted), want, `${at}, against the machine`);
     // What `specialize` made is this kernel's own; the function as written may refuse where that answers.
-    if (f === here.get(name)) {
+    if (f === here.get(name)) for (const { calling, inside } of callings) {
       const called = claimsOf(calling, () => evaluated(calling, inside.get(name)!, args));
       assert.equal(called.is, want, `${at}: the machine calling compiled code against the machine`);
       assert.deepEqual(claimsDiffer(claims, called.claims), [], at);
@@ -174,7 +178,7 @@ export function subject(text: string) {
     if (slow) assert.equal(evaluated(ref, there.get(name)!, args), want, `${at}: the reference against the machine`);
     return a.by;
   };
-  return { k, here, compiled, same };
+  return { k, here, callings, compiled, same };
 }
 /** Why the function f of a text is not compiled. */
 export const reason = (text: string): string => {

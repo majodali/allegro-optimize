@@ -38,7 +38,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 117 of 117 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 120 of 120 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -47,7 +47,8 @@ Claims are counted there as on the machine, and a budget of steps ends compiled 
 Without a budget, a program that does not end runs on.
 
 All steps of `compile/MACHINE.md` are done. Functions made in a body are compiled once for all that are made of one as
-written (`compile/instances.ts`).
+written (`compile/instances.ts`). Compiling is paid for by calls, and a call open on the machine may be taken over once it is
+paid for (`compile/MACHINE.md`, "When to compile and enter").
 
 **Proposed next, not yet agreed:**
 
@@ -57,9 +58,7 @@ written (`compile/instances.ts`).
    and two call a module. All `m4` calls that are handed what is not compiled are handed a function that writes output.
 4. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads
    one around it. In a long fold its calls still pile up, until the machine takes over.
-5. Taking over a call that is already open on the machine. Compiling is now paid for by calls (`compile/MACHINE.md`, "When to
-   compile and enter", rule 7), so a program that is one call of a function larger than 3,000 stays on the machine.
-6. Later: deep recursion, and the Wasm decision (step 5 of the plan).
+5. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**
 
@@ -78,6 +77,7 @@ written (`compile/instances.ts`).
   caught. Give each run a time limit, as a fault may make compiled code run for ever. The runner was a
   throwaway script and is not kept. Run an unfaulted copy beside them, and end the whole process group of a run
   that is stopped: test processes left behind slowed the rest until everything timed out, and so looked caught.
+- `createLate()` (`compile/support.ts`) begins calls on the machine and takes them over soon. The tests use both.
 - `createCompiling(0)` compiles every function at its first call. The tests use it, to try the hand-over in as many places
   as may be; the default waits (`compile/enter.ts`).
 - Do not print a corpus argument in full: some are endless streams.

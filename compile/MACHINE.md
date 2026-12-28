@@ -86,19 +86,41 @@ for less than 1 ms. Time evaluating, in ms, each in a process of its own, for th
 
 As many calls are answered as before (113, 92 and 178). The bench did not change by more than runs differ.
 
-**The first credit matters, and is a choice.** A program that is one call of a large function cannot be entered later: that call is
-then on the machine to its end, and the calls inside it mostly come to nothing. The parser is of size 999. With a first credit of 200 it took
-1,800 ms for 64 terms, and 58 ms with 1,000 or more; the machine takes 1,440 ms. On `m4` 5,000 cost little more than 3,000.
+**The first credit matters less since open calls are taken over** (below). Without that a program that is one call of a large function
+could not be entered later: the parser, of size 999, took 1,800 ms for 64 terms where the credit began at 200, and 1,440 ms on the machine.
 
 **What is left:**
 
-- **A program that is one call of a function larger than 3,000** is no longer compiled at once, and may take somewhat longer than on the
-  machine, as the parser did above. Before, it was compiled. To take over a call that is already open would solve it.
-
+- **A large program that is one call** starts on the machine, until its calls have paid for it. So it takes longer than if it were
+  compiled at once: the parser 185 ms and not 51, where the credit begins at 200.
 - A program in which compiled code can only answer small calls is somewhat slower than on the machine: up to 40% for letters in a
   new process, where the host has not settled (in the bench, which leaves out the first run, it is faster), and
   up to 17% for 3,000 functions made and handed over that each add once.
 - A short program in a new process may take 2 to 13 ms longer, for compiling.
+
+### Taking over an open call
+
+A call that cannot be paid for when it is made is evaluated by the machine, in a frame of its own. At each later call the
+compiler looks whether one of these open calls can be paid for by now, the outermost first. If so, compiled code runs that call from its start.
+
+- **Only an answer changes anything.** The machine's work inside the call is then dropped, down to its frame, and the answer takes the call's
+  place. If no answer comes, the machine goes on where it was. It is tried again after twice as many calls, six times at most.
+- **Only where nothing happened that would show if done twice** since the call was opened: no effect, no claim decided, nothing that waits. So a
+  large function that decides claims on its way is not taken over.
+- **Steps the machine took inside it are not charged**, as for other work that comes to nothing. They count towards the limit on such work.
+- **What the machine worked out of the call's arguments, and of values of the program, is kept.**
+- **One frame for each function as written**, however often it calls itself, so a long loop does not grow. The frame does not hold what the first turn was given.
+
+| Parser, credit beginning at 200 | Machine | Without it | With it |
+|---|---|---|---|
+| 16 terms | 405 ms | 513 ms | 130 ms |
+| 64 terms | 1,336 ms | 1,836 ms | 185 ms |
+
+With the credit as it is, 3,000, the bench and `m4` did not change by more than runs differ: nothing there is both that large and that long.
+
+**Checked** by running the programs of `enter.test.ts`, the corpus and the random functions once more with calls begun on the machine and taken
+over soon (`createLate` in `support.ts`). Of 19 faults 14 are caught. Of the other five, three cost time only. Two take away the look for effects and
+for waits, and change no answer that was found: compiled code asks for a value that is still being worked out, and so gives none. They stay as safeguards.
 
 ### Functions made in a body
 

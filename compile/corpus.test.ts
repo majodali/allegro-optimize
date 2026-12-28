@@ -14,7 +14,7 @@ import { createKernelOf } from "../next/kernel/create.js";
 import type { Kernel, Value } from "../next/kernel/interface.js";
 import { createCompiling, enteredBy } from "./enter.js";
 import { compile, HANDED } from "./index.js";
-import { claimsDiffer, exported, shown, specialize, stepsOf, STEPS } from "./support.js";
+import { claimsDiffer, createLate, exported, shown, specialize, stepsOf, STEPS } from "./support.js";
 
 /** `m4.sh` runs each program apart, and adds up the answers itself: CORPUS_PROGRAM is the end of a program's path. */
 const ONLY = process.env.CORPUS_PROGRAM;
@@ -95,9 +95,9 @@ for (const variant of ["machine", "reference"] as const) test(`every call the co
   assert.ok(by.numbers >= LEAST, `only ${by.numbers} answered by compiled code`);
 });
 
-for (const [when, create, least] of [["", () => createKernelOf("compiled"), 25], [", each function entered at its first call", () => createCompiling(0), 120]] as const) test(`every program of the corpus does what it states, run by the compiled kernel${when}`, async () => {
+for (const [when, create, least] of [["", () => createKernelOf("compiled"), 25], [", each function entered at its first call", () => createCompiling(0), 120], [", calls taken over while they are open", createLate, 25]] as const) test(`every program of the corpus does what it states, run by the compiled kernel${when}`, async () => {
   const [not, left]: Record<string, number>[] = [{}, {}];
-  let [asked, answered, claims] = [0, 0, 0];
+  let [asked, answered, takenOver, claims] = [0, 0, 0, 0];
   const other: string[] = [];
   for (const file of FILES) {
     const kernels: Kernel[] = [];
@@ -123,11 +123,12 @@ for (const [when, create, least] of [["", () => createKernelOf("compiled"), 25],
       const e = enteredBy(k)!;
       asked += e.asked;
       answered += e.answered;
+      takenOver += e.takenOver;
       for (const [why, n] of Object.entries(e.not)) not[why] = (not[why] ?? 0) + n;
       for (const [why, n] of Object.entries(e.left)) left[why] = (left[why] ?? 0) + n;
     }
   }
-  console.log(JSON.stringify({ programs: FILES.length, asked, answered, claims, "not compiled": not, "left to the machine": left }, null, 1));
+  console.log(JSON.stringify({ programs: FILES.length, asked, answered, takenOver, claims, "not compiled": not, "left to the machine": left }, null, 1));
   assert.deepEqual(other, []);
   // These programs call each function once or twice, and most of them write.
   if (ONLY === undefined) assert.ok(answered >= least, `only ${answered} answered by compiled code`);

@@ -289,6 +289,7 @@ test("a function made by a call before holds what that call was given", () => {
   const s = subject(text);
   // Called once, it holds the other function worked out, and what that one was given still put off.
   evaluated(s.k, s.here.get("again")!, [0n]);
+  for (const { calling, inside } of s.callings) evaluated(calling, inside.get("again")!, [0n]);
   for (const name of ["plain", "late", "hidden", "nested", "kept", "differ", "again"]) for (const x of [0n, 1n, 7n])
     assert.equal(s.same(name, s.compiled(name), [x]), "numbers", name);
   // The reference kernel holds what is put off in another way.

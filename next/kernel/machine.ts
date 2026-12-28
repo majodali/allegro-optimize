@@ -207,8 +207,10 @@ export const createMachine: CreateKernel = () => machineWith(undefined);
  * What may answer a call of a composed function in place of the machine (compile/enter.ts). It gives the answer;
  * or an argument it needs that is not worked out, and it is asked again when that is; or nothing, and the machine
  * evaluates the call. `written` is the function as written, `turn` how often it has been asked for this call.
+ * It may also ask that the machine evaluate the call so that it can be answered later, from a call inside it
+ * (`OpenedCall`), and then answer such a call in place of the one asked about (`TakenOver`).
  */
-export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => V | Needed | undefined;
+export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => V | Needed | OpenedCall | TakenOver | undefined;
 /** What the machine lends it. `structure` makes a structure the machine takes as one it evaluated. */
 export interface Lent {
   structure(entries: Struct["entries"]): Struct;
@@ -222,11 +224,25 @@ export interface Lent {
   wasted(steps: number): void;
   /** Ends the evaluation at its limit: the steps a call was given ran out. */
   spent(): never;
+  /** True where nothing happened since a call was opened that evaluating it again would do twice: no effect, no claim decided, and nothing waits. */
+  untouched(call: OpenedCall): boolean;
 }
 export type Entering = (k: Kernel, lent: Lent) => Enter;
 export class Needed {
   /** `givenUp` is called where the machine does not work it out, and evaluates the call. */
   constructor(readonly value: Lazy, readonly givenUp: () => void) {}
+}
+/** A call the machine evaluates, that an `Enter` may answer while it is open. */
+export class OpenedCall {
+  /** True while the machine evaluates it. */
+  open = false;
+  /** What had happened, and the steps spent, when it was opened. */
+  happened = 0;
+  spent = 0;
+}
+/** The answer to a call that is open: what the machine did for it is dropped. `answered` is called where the answer takes its place. Thrown as far as that call's frame. */
+export class TakenOver {
+  constructor(readonly call: OpenedCall, readonly value: V, readonly answered: () => void) {}
 }
 /** Thrown where an argument worked out for an `Enter` came to an effect: only the machine's own order may perform it. */
 class NotAhead {}
@@ -240,7 +256,7 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
     contentOf, enclosing, markAll, identityOf, declarationsFor, closedFor, claimKey, text, number,
     numberOf, bitList, partOf, sameBits, whole, packed, count64, countOf, textOf, data, failure, list, build, closed,
     restored, thenGroups, localKey, keep, writtenOf, tallies, waitingAt, waitingClaims, counted, tallyOf,
-    tallied, decidedElsewhere, claimRecords, supply, tie, close, capturedIn, substitute, heldByClaim, oneStep, sameInformation,
+    tallied: tally, decidedElsewhere, claimRecords, supply, tie, close, capturedIn, substitute, heldByClaim, oneStep, sameInformation,
     fieldsExist, carriedBy, carrying, registered, written, ruled, asksRules,
     truthOf, describe, closedTo, boundValue, describeWhole, withdrawnModules, withdrawnSites, asBody, tell, observed, pauseIs, toldSinceAsked, askForgotten, aheadIs, stepsAre,
     shared,
@@ -251,6 +267,12 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
   let enter: Enter | undefined;
   /** How many attempts are open around what is evaluated now: their budget is the program's to see, so the machine evaluates alone. */
   let attempts = 0;
+  /** How often something happened that must not happen twice: an effect, a claim decided, a computation made to wait. */
+  let happened = 0;
+  const tallied: typeof tally = (from, result, rests) => {
+    happened++;
+    return tally(from, result, rests);
+  };
   /** Above 0 while an argument is worked out for an `Enter`: then no effect is performed. */
   let withoutEffects = 0;
   /**
@@ -872,6 +894,7 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
   };
   /** Moves the frames from a place up into a task that waits. */
   const park = (t: Task, frames: Frame[], from: number, on: Waitable | undefined, deliver: Task | undefined): void => {
+    happened++;
     // The whole of a task taken up again keeps its frames where they are.
     const moved = from === 0 && t.frames === frames ? frames : frames.splice(from);
     let [nCollectors, nGroups] = [0, 0];
@@ -2055,6 +2078,7 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
       if (d.purity === "effectful" && observed()) tell(v, { kind: "effect", capability: d.capability, operation: d.part });
       const before = running;
       running = d.purity === "effectful" ? what : undefined;
+      if (d.purity === "effectful") happened++;
       let r: V;
       try {
         r = into(d.run(args.map(out), context), "what a primitive returned");
@@ -2068,13 +2092,40 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
     });
   };
 
+  const answeredWith = (r: Exclude<ReturnType<Enter>, Needed>, scope: ScopeV, machine: () => Step): Step => {
+    if (r === undefined) return machine();
+    if (r instanceof TakenOver) throw r;
+    return r instanceof OpenedCall ? new Call(openedGen(r, { machine }, scope), undefined) : evaluate(r, scope);
+  };
   /** A call that something else may answer. `machine` evaluates it here. */
   const entered = (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step): Step => {
     const r = enter(fn, writtenOf(fn), given, 0);
-    if (r === undefined) return machine();
-    if (!(r instanceof Needed)) return evaluate(r, scope);
+    if (!(r instanceof Needed)) return answeredWith(r, scope, machine);
     const ctl: Ctl = {};
     return framed(enteredGen(enter, fn, given, scope, machine, r, ctl), ctl);
+  };
+  /** The frame may stand for a long loop, and does not keep what its first turn was given: neither how it starts nor its first step. */
+  const begun = (start: { machine: (() => Step) | undefined }): Call => {
+    const machine = start.machine as () => Step;
+    start.machine = undefined;
+    return bounce(machine);
+  };
+  /** Evaluates a call in a frame of its own, which an answer to it can be thrown to. The steps the machine took until then were for nothing. */
+  const openedGen = function* (call: OpenedCall, start: { machine: (() => Step) | undefined }, scope: ScopeV): Gen {
+    [call.open, call.happened, call.spent] = [true, happened, spent];
+    let taken: TakenOver;
+    try {
+      return yield begun(start);
+    } catch (e) {
+      if (!(e instanceof TakenOver && e.call === call)) throw e;
+      taken = e;
+    } finally {
+      call.open = false;
+    }
+    wasted += spent - call.spent;
+    spent = call.spent;
+    taken.answered();
+    return evaluate(taken.value, scope);
   };
   /**
    * What is needed is worked out here, and only where that performs nothing and waits for nothing. Else the
@@ -2082,7 +2133,7 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
    */
   const enteredGen = function* (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step, first: Needed, ctl: Ctl): Gen {
     const waits = new Refuted("it would wait", undefined);
-    let r: V | Needed | undefined = first;
+    let r: ReturnType<Enter> = first;
     for (let turn = 1; r instanceof Needed; turn++) {
       const { value: needed, givenUp }: Needed = r;
       withoutEffects++;
@@ -2104,7 +2155,7 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
       }
       r = enter(fn, writtenOf(fn), given, turn);
     }
-    return r === undefined ? machine() : evaluate(r, scope);
+    return answeredWith(r, scope, machine);
   };
 
   /**
@@ -4974,8 +5025,10 @@ export const machineWith = (entering: Entering | undefined): Kernel => {
     answered: (claims, rests, steps) => {
       spent += steps;
       rests.forEach(rest);
+      if (claims.length > 0) happened++;
       for (const [claim, times] of claims) decidedElsewhere(claim, times, [{ kind: "kernel", variant: VARIANT }, ...rests]);
     },
+    untouched: (call) => call.open && call.happened === happened,
     structure: (entries) => {
       const s = new Struct(entries);
       built.add(s);

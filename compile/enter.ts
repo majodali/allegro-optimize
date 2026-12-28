@@ -8,7 +8,7 @@
 // to compile and enter".
 
 import type { Kernel } from "../next/kernel/interface.js";
-import { machineWith, Needed, type Entering } from "../next/kernel/machine.js";
+import { machineWith, Needed, OpenedCall, TakenOver, type Entering } from "../next/kernel/machine.js";
 import { CellV, Expr, Fn, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 
@@ -26,12 +26,16 @@ const AFTER = 8;
  */
 const CREDIT = 3000;
 const EARNED = 2;
+/** So often a call open on the machine is tried, each time after twice as many calls. */
+const TRIED = 6;
 
 /** What was asked of a kernel of this variant, and what came of it. */
 export interface Entered {
   /** Calls the machine asked about. */
   asked: number;
   answered: number;
+  /** Of those, the calls that were open on the machine when they were answered. */
+  takenOver: number;
   /** Claims decided in the calls answered. */
   claims: number;
   /** How often a call stopped for an argument that was not worked out. */
@@ -169,6 +173,17 @@ function sizeOf(root: Fn, most: number): number {
   return size;
 }
 
+/** A call that could not be paid for when it was made, and that the machine evaluates. */
+class Waiting extends OpenedCall {
+  /** How many calls the machine must have asked about before it is tried again, and how often it was. */
+  after = 0;
+  tried = 0;
+  /** `given` is let go of once it is not to be tried again: it may be the start of a long stream. */
+  constructor(readonly of: Known, readonly fn: Fn, public given: readonly V[]) {
+    super();
+  }
+}
+
 const count = (to: Record<string, number>, what: string): void => {
   to[what] = (to[what] ?? 0) + 1;
 };
@@ -184,14 +199,21 @@ interface Known {
   pause: number;
   /** The credit there must be before its size is looked at again. */
   from: number;
+  /** The outermost of its calls that wait to be paid for. */
+  open: Waiting | undefined;
 }
-/** `after`: how many calls of a function that calls itself nowhere go by before it is compiled. With 0 each is compiled at its first call, whatever it costs. */
-export const enteringAfter = (after: number): Entering => (k, lent) => {
+/**
+ * `after`: how many calls of a function that calls itself nowhere go by before it is compiled. With 0 each is compiled
+ * at its first call, whatever it costs. `first` and `earned`: as `CREDIT` and `EARNED`.
+ */
+export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): Entering => (k, lent) => {
   let wasted = 0;
   /** What was spent on compiling. */
   let spent = 0;
-  const entered: Entered = { asked: 0, answered: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
+  const entered: Entered = { asked: 0, answered: 0, takenOver: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
   kept.set(k, entered);
+  /** What is to be told of the call being answered, while it is not the one asked about. */
+  let told: (() => void)[] | undefined;
   lend(k, {
     ...lent,
     wasted: (steps) => {
@@ -199,19 +221,102 @@ export const enteringAfter = (after: number): Entering => (k, lent) => {
       lent.wasted(steps);
     },
     answered: (claims, rests, steps) => {
-      for (const [, times] of claims) entered.claims += times;
-      lent.answered(claims, rests, steps);
+      const tell = (): void => {
+        for (const [, times] of claims) entered.claims += times;
+        lent.answered(claims, rests, steps);
+      };
+      if (told === undefined) tell();
+      else told.push(tell);
     },
   });
   const of = new WeakMap<Fn, Known>();
   const code = new WeakMap<Fn, ReturnType<typeof entry>>();
   /** The steps a call took for nothing so far, where it is to start again. By its arguments: calls of one function wait for one another. */
   const repeated = new WeakMap<readonly V[], number>();
-  return (fn: Fn, written: Fn, given: readonly V[], turn: number): V | Needed | undefined => {
+  /** True once what a function costs is paid. */
+  const paid = (it: Known, fn: Fn): boolean => {
+    // All that are compiled as one are paid for once.
+    if (after === 0 || it.shared) return true;
+    const credit = first + earned * entered.asked - spent;
+    if (credit < it.from) return false;
+    const size = sizeOf(fn, credit);
+    if (size > credit) {
+      it.from = credit + credit / 4;
+      return false;
+    }
+    spent += size;
+    return true;
+  };
+  const compiled = (it: Known, fn: Fn): ReturnType<typeof entry> & {} => {
+    const from = performance.now();
+    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, lent, false);
+    const call = asOne ?? (entry(k, fn, lent, true) as Exclude<typeof asOne, undefined>);
+    code.set(fn, call);
+    entered.ms += performance.now() - from;
+    // All that are compiled as one count once.
+    if (asOne === undefined || !it.shared) {
+      if (asOne === undefined) it.compiled++;
+      else it.shared = true;
+      if (typeof call === "string") count(entered.not, call);
+      else entered.compiled++;
+    }
+    return call;
+  };
+  /** The calls open on the machine that wait to be paid for, the outermost first. */
+  let open: Waiting[] = [];
+  /** Tries one of them: its answer, or true where it is to be tried again, or false. */
+  const tried = (w: Waiting): TakenOver | boolean => {
+    if (!lent.untouched(w)) return false;
+    let call = code.get(w.fn);
+    if (entered.asked < w.after) return true;
+    if (call === undefined) {
+      if (w.of.compiled >= INSTANCES) return false;
+      if (!paid(w.of, w.fn)) return true;
+      call = compiled(w.of, w.fn);
+    }
+    const steps = lent.steps();
+    if (typeof call === "string" || steps <= 0) return false;
+    // Told when the answer takes the call's place, and not in the midst of the one asked about.
+    const tell: (() => void)[] = (told = []);
+    let r: ReturnType<typeof call>;
+    try {
+      r = call(w.given, steps);
+    } finally {
+      told = undefined;
+    }
+    if ("value" in r) {
+      entered.answered++;
+      entered.takenOver++;
+      return new TakenOver(w, r.value, () => tell.forEach((f) => f()));
+    }
+    // What it needs may be worked out by then. If its steps ran out, the machine goes on with the call: it is further.
+    if ("spent" in r) lent.wasted(steps);
+    w.after = 2 * entered.asked;
+    return "needs" in r && ++w.tried < TRIED;
+  };
+  /** Answers one of them, where that can be by now. The outermost is tried first: its answer spares the most. */
+  const takenOver = (): TakenOver | undefined => {
+    const all = open;
+    open = [];
+    let taken: TakenOver | undefined;
+    for (const w of all) {
+      // Those after one that is answered were opened inside it.
+      const now: TakenOver | boolean = taken === undefined && tried(w);
+      if (now === true) open.push(w);
+      else w.given = [];
+      if (now instanceof TakenOver) taken = now;
+    }
+    return taken;
+  };
+  return (fn: Fn, written: Fn, given: readonly V[], turn: number) => {
     let known = of.get(written);
-    if (known === undefined) of.set(written, (known = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0 }));
+    if (known === undefined) of.set(written, (known = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0, open: undefined }));
     const it = known;
-    if (turn === 0) entered.asked++;
+    if (turn === 0) {
+      entered.asked++;
+      const taken = open.length > 0 ? takenOver() : undefined;
+      if (taken !== undefined) return taken;
+    }
     // One that is to start again is held to it too: in a deep recursion all calls are open before the first fails.
     if (it.waits > 0) {
       it.waits--;
@@ -224,28 +329,13 @@ export const enteringAfter = (after: number): Entering => (k, lent) => {
     let call = code.get(fn);
     if (call === undefined) {
       if (it.compiled >= INSTANCES) return undefined;
-      // All that are compiled as one are paid for once.
-      if (after > 0 && !it.shared) {
-        const credit = CREDIT + EARNED * entered.asked - spent;
-        if (credit < it.from) return undefined;
-        const size = sizeOf(fn, credit);
-        if (size > credit) {
-          it.from = credit + credit / 4;
-          return undefined;
-        }
-        spent += size;
+      if (!paid(it, fn)) {
+        // One frame for a function, however often it is called before its first call ends.
+        if (it.open?.open) return undefined;
+        open.push((it.open = new Waiting(it, fn, given)));
+        return it.open;
       }
-      const from = performance.now();
-      const asOne = it.compiled < ALONE ? undefined : entry(k, fn, lent, false);
-      code.set(fn, (call = asOne ?? (entry(k, fn, lent, true) as Exclude<typeof asOne, undefined>)));
-      entered.ms += performance.now() - from;
-      // All that are compiled as one count once.
-      if (asOne === undefined || !it.shared) {
-        if (asOne === undefined) it.compiled++;
-        else it.shared = true;
-        if (typeof call === "string") count(entered.not, call);
-        else entered.compiled++;
-      }
+      call = compiled(it, fn);
     }
     if (typeof call === "string") return undefined;
     const steps = lent.steps();
@@ -279,5 +369,5 @@ export const enteringAfter = (after: number): Entering => (k, lent) => {
   };
 };
 
-/** `after`: as for `enteringAfter`. */
-export const createCompiling = (after = AFTER): Kernel => machineWith(enteringAfter(after));
+/** The arguments are those of `enteringAfter`. */
+export const createCompiling = (after = AFTER, first = CREDIT, earned = EARNED): Kernel => machineWith(enteringAfter(after, first, earned));
