@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { emitTimed } from "../next/corpus/speed/programs.js";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import type { ClaimRecord, Kernel, Rest, Value } from "../next/kernel/interface.js";
 import { load } from "../next/kernel/saved-program.js";
 import type { ClaimResult } from "../next/launch/launcher.js";

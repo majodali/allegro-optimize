@@ -4,7 +4,7 @@
 //
 //   npx tsx survey/refusal.ts
 
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "../compile/kernels.js";
 import { evaluated, exported, specialize } from "../compile/support.js";
 
 const k = createKernelOf("machine");

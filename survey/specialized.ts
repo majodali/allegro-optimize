@@ -1,7 +1,7 @@
 // A function of a program surveyed, as written and as `specialize` makes it, and a call of either.
 
 import { emitTimed } from "../next/corpus/speed/programs.js";
-import { createKernel } from "../next/kernel/create.js";
+import { createKernelOf } from "../compile/kernels.js";
 import type { Kernel, Value } from "../next/kernel/interface.js";
 import { load } from "../next/kernel/saved-program.js";
 import { shipped } from "../next/prims/index.js";
@@ -14,7 +14,7 @@ const STEPS = { steps: 2_000_000_000 };
 export interface Made { readonly k: Kernel; readonly written: Value; readonly made: Value | undefined; readonly why: string; readonly budget: number; readonly steps: number; readonly ms: number; readonly counts: unknown }
 
 export function specialized(subject: Subject, name: string, budgets: readonly number[] = BUDGETS): Made {
-  const k = createKernel();
+  const k = createKernelOf("machine");
   const { program } = emitTimed(subject.text);
   const byHash = new Map(shipped.map((p) => [p.hash, p] as const));
   const prims = new Map(program.needs.map((n) => [n.hash, k.primitiveFunction(byHash.get(n.hash)!)] as const));

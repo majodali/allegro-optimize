@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { flatInput, nestedInput } from "../next/corpus/speed/programs.js";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import type { Value } from "../next/kernel/interface.js";
 import { subjects } from "../survey/programs.js";
 import { compile } from "./index.js";

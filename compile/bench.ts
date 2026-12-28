@@ -4,7 +4,7 @@
 //   npm run bench
 
 import { emitTimed, flatInput, read, runNew, SPEED_DIR, withInput, withSizes } from "../next/corpus/speed/programs.js";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import { subjects } from "../survey/programs.js";
 import { compile } from "./index.js";
 import { evaluated, exported, shown, specialize, STEPS, value } from "./support.js";
@@ -71,7 +71,7 @@ for (const [name, text] of Object.entries(programs)) {
   const { program } = emitTimed(text);
   const said: string[] = [];
   const ms: number[] = [];
-  for (const variant of ["machine", "compiled"]) {
+  for (const variant of ["machine", "compiled"] as const) {
     const runs: number[] = [];
     for (let i = 0; i < 6; i++) {
       const r = await runNew(program, () => createKernelOf(variant));

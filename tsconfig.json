@@ -16,6 +16,7 @@
   },
   "include": [
     "next/**/*.ts",
+    "oracle/**/*.ts",
     "survey/**/*.ts",
     "compile/**/*.ts"
   ]

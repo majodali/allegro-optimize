@@ -8,8 +8,6 @@
 // in the tree, small and slow, to compare against: "One reference kernel
 // is the root of trust". Until 2026-11-21 the reference was the one given.
 //
-// "compiled" is added in allegro-optimize: the machine, with compiled code answering what it can (compile/enter.ts).
-//
 // Nothing here reads the environment. A command that takes the variant
 // as an argument makes its kernel with `createKernelOf`. `useVariant`
 // makes `createKernel` give another variant from then on, in this
@@ -20,12 +18,11 @@
 // outside this file went with the acceptance stream's PR #320.
 
 import type { CreateKernel } from "./interface.js";
-import { createKernel as createReference } from "./kernel.js";
-import { createCompiling } from "../../compile/enter.js";
+import { createKernel as createReference } from "../../oracle/kernel.js";
 import { createMachine } from "./machine.js";
 
 /** The names a kernel variant is chosen by. */
-export const KERNEL_VARIANTS = ["reference", "machine", "compiled"] as const;
+export const KERNEL_VARIANTS = ["reference", "machine"] as const;
 
 let inUse: (typeof KERNEL_VARIANTS)[number] = "machine";
 
@@ -47,8 +44,6 @@ export function chosenVariant(): (typeof KERNEL_VARIANTS)[number] {
 export function createKernelOf(variant: string): ReturnType<CreateKernel> {
   if (variant === "machine") return createMachine();
   if (variant === "reference") return createReference();
-  // The machine, with compiled code answering the calls it can.
-  if (variant === "compiled") return createCompiling();
   throw new Error(`"${variant}" names no kernel variant. The variants are ${KERNEL_VARIANTS.join(" and ")}.`);
 }
 

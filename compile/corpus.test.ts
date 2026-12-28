@@ -10,7 +10,7 @@ import * as fs from "node:fs";
 import { test } from "node:test";
 import { programFiles, readPins, readUnder, runProgram } from "../next/corpus/allegretto.js";
 import { ROOT } from "../next/corpus/speed/programs.js";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import type { Kernel, Value } from "../next/kernel/interface.js";
 import { createCompiling, enteredBy } from "./enter.js";
 import { compile, HANDED } from "./index.js";

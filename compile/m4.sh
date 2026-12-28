@@ -25,7 +25,7 @@ git checkout --quiet --detach "$pin"
 ln -s "$here/node_modules" node_modules
 # The files of the kernel that are changed here (UPSTREAM.md).
 cp "$here"/next/kernel/{machine,values,core,create}.ts next/kernel/
-rm -rf compile && cp -r "$here/compile" compile
+cp -r "$here/compile" "$here/oracle" .
 rm -rf next/corpus/allegretto/m[1-3]
 
 records="$here/dist/m4-$({ echo "$pin"; cat next/kernel/{machine,values,core}.ts; } | git hash-object --stdin)"

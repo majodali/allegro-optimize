@@ -7,8 +7,9 @@ from the same commit, and list it here. Note here any copied file we change.
 **Changed here:** `next/kernel/machine.ts`, by `survey/b225.patch`: a value put off keeps the
 count of undecided conditions it was written under (Allegro's backlog item B-225). `machine.ts` can also hand
 a call to compiled code (`machineWith`, `Enter`, `entered`), let it answer one that is open (`openedGen`), and count the claims that decides (`Lent.answered`,
-and `decidedElsewhere` in `core.ts`) and its steps, and `next/kernel/create.ts` gives that as a third variant, `compiled`.
-The variant `machine` is still the default and never hands a call over.
+and `decidedElsewhere` in `core.ts`) and its steps. `createMachine` gives the machine as before, which never hands a call over.
+The reference kernel, `next/kernel/kernel.ts` there, is `oracle/kernel.ts` here: only tests use it, and only its imports differ.
+`next/kernel/create.ts` finds it there.
 `next/kernel/values.ts` and `next/kernel/core.ts`: the rule each metadata field is registered with is kept
 in `RULES`, for the compiler to read. The kernel itself does not use it.
 `next/corpus/allegretto.ts`: `readStandard` throws, because the engine that reads the standard
@@ -32,7 +33,7 @@ loads Allegro's grammar engine.
 - `next/kernel/create.ts`
 - `next/kernel/hash.ts`
 - `next/kernel/interface.ts`
-- `next/kernel/kernel.ts`
+- `next/kernel/kernel.ts`, as `oracle/kernel.ts`
 - `next/kernel/machine.ts`
 - `next/kernel/saved-program.ts`
 - `next/kernel/values.ts`

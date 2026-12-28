@@ -8,7 +8,7 @@ import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
 import { programFiles, readUnder, runProgram } from "../next/corpus/allegretto.js";
 import { emitTimed, flatInput, read, ROOT, SPEED_DIR, withInput, withSizes } from "../next/corpus/speed/programs.js";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import type { Kernel, Observed, Value } from "../next/kernel/interface.js";
 import { machineWith, Needed } from "../next/kernel/machine.js";
 import { Lazy, Struct, type V } from "../next/kernel/values.js";
@@ -20,9 +20,10 @@ import { compile } from "./index.js";
 import { claimsDiffer, createLate, exported, shown, STEPS, value } from "./support.js";
 
 /** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-const kernelOf = (variant: string): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
+type Variant = "machine" | "compiled" | "late";
+const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
 
-async function ran(text: string, variant: string, budget?: number) {
+async function ran(text: string, variant: Variant, budget?: number) {
   let k: Kernel | undefined;
   const { lines, end, ...rest } = await launch({
     createKernel: () => (k = kernelOf(variant)),
@@ -132,7 +133,7 @@ test("a claim is no weaker for what its call may rest on, and no stronger for wh
 test("a claim rests on the capability a value came from, handed over or read by the function", async () => {
   const text = `capability output\ncapability timer\nn <- timer.wait(1)\n${POS}reads(x) =>\n  claim(n > 0)\n  x\n${SAY}say(pos(n))\nsay(reads(5))\nsay(reads(6))\n// expect: 1\n// expect: 5\n// expect: 6\n// end: completed\n`;
   let k: Kernel | undefined;
-  const run = (variant: string) => runProgram(text, "timed", readUnder(ROOT), () => (k = kernelOf(variant)));
+  const run = (variant: Variant) => runProgram(text, "timed", readUnder(ROOT), () => (k = kernelOf(variant)));
   const [alone, calling] = [await run("machine"), await run("compiled")];
   assert.deepEqual([alone.problems, calling.problems], [[], []]);
   assert.deepEqual(claimsDiffer(alone.result!.claims, calling.result!.claims), []);
@@ -197,7 +198,7 @@ test("a budget of just the steps a call takes is enough", () => {
 
 test("long texts and lists that are copied cost steps, and no more than on the machine", () => {
   const took = (text: string, n: bigint): number => {
-    const [alone, calling] = ["machine", "compiled"].map((variant) => {
+    const [alone, calling] = (["machine", "compiled"] as const).map((variant) => {
       const k = kernelOf(variant);
       const r = k.evaluate(k.expression(exported(k, text).get("f")!, [value(k, n)]), STEPS);
       if (variant === "compiled") assert.equal(enteredBy(k)!.answered, 1, text);
@@ -245,7 +246,7 @@ test("work that comes to nothing is not charged, and is no more than the budget"
 });
 
 test("what waits goes on under what is left of its budget", () => {
-  const did = (variant: string) => {
+  const did = (variant: Variant) => {
     const k = kernelOf(variant);
     const f = exported(k, "sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nexport f(c, n) => sum(1, n, 0) + sum(1, c, 0)\n").get("f")!;
     const c = k.cell();
@@ -396,7 +397,7 @@ test("the machine performs nothing out of its order, whatever it is asked to wor
 const integer = (k: Kernel, v: Value): number => Number(new DataView(k.bitsOf(k.current(v)).bytes.slice().buffer).getBigInt64(0));
 test("an attempt's budget is the machine's to count, and only that", () => {
   const sum = "spin(n) => spin(n + 1)\nsum(n) => if n == 0 then 0 else n + sum(n - 1)\n";
-  const did = (variant: string, text: string) => {
+  const did = (variant: Variant, text: string) => {
     const k = kernelOf(variant);
     const r = k.evaluate(k.expression(exported(k, sum + text).get("f")!, [value(k, 9n)]), STEPS);
     return { said: shown(k, k.current(r.value), r.refuted), answered: enteredBy(k)?.answered };
@@ -422,7 +423,7 @@ test("an attempt's budget is the machine's to count, and only that", () => {
 });
 
 test("a host that listens is told every call, and a slice still pauses", () => {
-  const told = (variant: string): string[] => {
+  const told = (variant: Variant): string[] => {
     const k = kernelOf(variant);
     const f = exported(k, "sum(n) => if n == 0 then 0 else n + sum(n - 1)\nexport f(n) => sum(n)\n").get("f")!;
     const seen: string[] = [];

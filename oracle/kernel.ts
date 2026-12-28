@@ -210,15 +210,15 @@ import type {
   Declaration,
   Advance, Cell, ClaimRecord, CreateKernel, Entry, Kernel, KeyDescription, Kind, Limits, Outcome, Place, PrimitiveContext, PrimitiveDeclaration, Rest, Result,
   Untouched, Value,
-} from "./interface.js";
-import { INTERFACE_VERSION, InterfaceError, KernelFault, Refusal } from "./interface.js";
-import { sha256Text } from "./hash.js";
+} from "../next/kernel/interface.js";
+import { INTERFACE_VERSION, InterfaceError, KernelFault, Refusal } from "../next/kernel/interface.js";
+import { sha256Text } from "../next/kernel/hash.js";
 
-export { InterfaceError, KernelFault } from "./interface.js";
+export { InterfaceError, KernelFault } from "../next/kernel/interface.js";
 
-import { createCore } from "./core.js";
-import { Bits, CellV, Decided, Expr, Fn, INSPECT, KernelPrim, Key, Lazy, LimitReached, NameRef, Param, Prim, Quoted, Refuted, ScopeV, Struct, Sym, Writer } from "./values.js";
-import type { Account, Binding, Group, Root, V } from "./values.js";
+import { createCore } from "../next/kernel/core.js";
+import { Bits, CellV, Decided, Expr, Fn, INSPECT, KernelPrim, Key, Lazy, LimitReached, NameRef, Param, Prim, Quoted, Refuted, ScopeV, Struct, Sym, Writer } from "../next/kernel/values.js";
+import type { Account, Binding, Group, Root, V } from "../next/kernel/values.js";
 
 /** Creates a reference kernel. It does nothing until it is called. */
 export const createKernel: CreateKernel = () => {

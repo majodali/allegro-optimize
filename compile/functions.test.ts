@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { createKernelOf } from "../next/kernel/create.js";
+import { createKernelOf } from "./kernels.js";
 import type { Kernel, Value } from "../next/kernel/interface.js";
 import { createCompiling } from "./enter.js";
 import { compile } from "./index.js";
