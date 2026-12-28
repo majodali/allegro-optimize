@@ -1,4 +1,4 @@
-# Allegro-Wasm: compile specialized Allegretto functions, JavaScript first
+# Allegro-Optimize: compile specialized Allegretto functions, JavaScript first
 
 **Baseline:** Allegro's new tree (`next/`) at `e3f8088e`. The kernel to speed up is `next/kernel/machine.ts`.
 

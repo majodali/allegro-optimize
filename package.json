@@ -1,5 +1,5 @@
 {
-  "name": "allegro-wasm",
+  "name": "allegro-optimize",
   "version": "0.0.1",
   "private": true,
   "description": "An experiment: Allegro's kernel, with specialized Allegretto functions compiled to JavaScript and perhaps Wasm.",

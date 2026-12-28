@@ -8,7 +8,7 @@
 // in the tree, small and slow, to compare against: "One reference kernel
 // is the root of trust". Until 2026-11-21 the reference was the one given.
 //
-// "compiled" is added in allegro-wasm: the machine, with compiled code answering what it can (compile/enter.ts).
+// "compiled" is added in allegro-optimize: the machine, with compiled code answering what it can (compile/enter.ts).
 //
 // Nothing here reads the environment. A command that takes the variant
 // as an argument makes its kernel with `createKernelOf`. `useVariant`

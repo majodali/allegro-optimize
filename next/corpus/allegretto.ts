@@ -453,7 +453,7 @@ export function readLanguage(text: string): { language: Language | undefined; pr
  * run of Allegretto programs does not load it.
  */
 export async function readStandard(text: string, file: string, readText: ReadText): Promise<{ program: SavedProgram; imports: SavedProgram[] } | { findings: string[]; messages: string[] }> {
-  // allegro-wasm: the engine that reads the standard language is not copied (UPSTREAM.md).
+  // allegro-optimize: the engine that reads the standard language is not copied (UPSTREAM.md).
   throw new Error(`${file} is a text of the standard language, which is not read here`);
 }
 

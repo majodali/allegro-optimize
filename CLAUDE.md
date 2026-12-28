@@ -1,4 +1,4 @@
-# allegro-wasm
+# allegro-optimize
 
 An experimental offshoot of Allegro (`majodali/allegro`), by its designer: Allegro's kernel made much
 faster by compiling Allegretto functions, specialized or as written, to JavaScript first, and to Wasm
