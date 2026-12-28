@@ -48,8 +48,20 @@ export type Node =
   /** A call of the first with a list worked out at a run, the second: its entries with no key are the arguments. */
   | { readonly op: "spread"; readonly args: readonly [Node, Node] }
   | { readonly op: "let"; readonly body: Node }
+  /**
+   * What the machine is to evaluate in place of the function's value, as it may perform an effect or wait. It stands only where
+   * its value would be the function's. First come the values `left` takes, so many as it `reads`, and then what
+   * the machine surely evaluates before it performs anything: that is not evaluated here, but what it needs may be.
+   */
+  | { readonly op: "rest"; readonly left: Left; readonly reads: number; readonly args: readonly Node[] }
   /** What is refuted whatever it is given. */
   | { readonly op: "refuse" };
+
+/** A part of a body for the machine to evaluate: `part` in the scope made of the values it reads. One is undefined where it is not worked out, and need not be. */
+export interface Left {
+  readonly part: object;
+  scope(values: readonly unknown[]): object;
+}
 
 /** A name of a block bound to a value. It is evaluated when first needed, at most once. */
 export class Binding {

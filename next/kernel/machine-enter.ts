@@ -14,9 +14,10 @@ import type { Evaluation } from "./machine-evaluation.js";
  * or an argument it needs that is not worked out, and it is asked again when that is; or nothing, and the machine
  * evaluates the call. `written` is the function as written, `turn` how often it has been asked for this call.
  * It may also ask that the machine evaluate the call so that it can be answered later, from a call inside it
- * (`OpenedCall`), and then answer such a call in place of the one asked about (`TakenOver`).
+ * (`OpenedCall`), and then answer such a call in place of the one asked about (`TakenOver`). An answer may be what is
+ * left of the call to evaluate (`Remaining`).
  */
-export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => V | Needed | OpenedCall | TakenOver | undefined;
+export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => V | Remaining | Needed | OpenedCall | TakenOver | undefined;
 /** What the machine lends it. `structure` makes a structure the machine takes as one it evaluated. */
 export interface Lent {
   structure(entries: Struct["entries"]): Struct;
@@ -24,6 +25,8 @@ export interface Lent {
   writtenOf(fn: Fn): Fn;
   /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
   answered(claims: readonly (readonly [Expr, number])[], rests: readonly Rest[], steps: number): void;
+  /** True for what is left of a claim that is counted as one that waits. */
+  waits(claim: Expr): boolean;
   /** How many steps a call may take now: none where those that came to nothing were as many as the budget. */
   steps(): number;
   /** Tells of steps that came to no answer. They are not the evaluation's, which takes others for the same. */
@@ -34,6 +37,10 @@ export interface Lent {
   untouched(call: OpenedCall): boolean;
 }
 export type Entering = (k: Kernel, lent: Lent) => Enter;
+/** What is left to evaluate of a call, in place of its value: a part of a body, and the scope it is evaluated in. */
+export class Remaining {
+  constructor(readonly part: V, readonly scope: ScopeV) {}
+}
 export class Needed {
   /** `givenUp` is called where the machine does not work it out, and evaluates the call. */
   constructor(readonly value: Lazy, readonly givenUp: () => void) {}
@@ -48,7 +55,7 @@ export class OpenedCall {
 }
 /** The answer to a call that is open: what the machine did for it is dropped. `answered` is called where the answer takes its place. Thrown as far as that call's frame. */
 export class TakenOver {
-  constructor(readonly call: OpenedCall, readonly value: V, readonly answered: () => void) {}
+  constructor(readonly call: OpenedCall, readonly value: V | Remaining, readonly answered: () => void) {}
 }
 /** Thrown where an argument worked out for an `Enter` came to an effect: only the machine's own order may perform it. */
 export class NotAhead {}
@@ -56,10 +63,12 @@ export class NotAhead {}
 /** Makes the part that asks. */
 export function makeEntered(m: MachineState) {
   let ev!: Evaluation;
+  /** An answer is evaluated in place of the call. */
+  const inPlace = (r: V | Remaining, scope: ScopeV): Step => (r instanceof Remaining ? ev.evaluate(r.part, r.scope) : ev.evaluate(r, scope));
   const answeredWith = (r: Exclude<ReturnType<Enter>, Needed>, scope: ScopeV, machine: () => Step): Step => {
     if (r === undefined) return machine();
     if (r instanceof TakenOver) throw r;
-    return r instanceof OpenedCall ? new Call(openedGen(r, { machine }, scope), undefined) : ev.evaluate(r, scope);
+    return r instanceof OpenedCall ? new Call(openedGen(r, { machine }, scope), undefined) : inPlace(r, scope);
   };
   /** A call that something else may answer. `machine` evaluates it here. */
   const entered = (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step): Step => {
@@ -89,7 +98,7 @@ export function makeEntered(m: MachineState) {
     m.wasted += m.spent - call.spent;
     m.spent = call.spent;
     taken.answered();
-    return ev.evaluate(taken.value, scope);
+    return inPlace(taken.value, scope);
   };
   /**
    * What is needed is worked out here, and only where that performs nothing and waits for nothing. Else the
@@ -125,6 +134,7 @@ export function makeEntered(m: MachineState) {
   /** What the machine lends. */
   const lent = (): Lent => ({
     writtenOf: m.core.writtenOf,
+    waits: (claim) => m.core.waitingClaims.has(claim),
     steps: () => (m.wasted < m.budget ? m.budget - m.spent : 0),
     wasted: (steps) => void (m.wasted += steps),
     spent: () => {

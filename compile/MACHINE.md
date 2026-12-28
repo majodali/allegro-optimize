@@ -37,6 +37,7 @@ One place: `machine-evaluation.ts`, where a call of a composed function opens it
 3. **An answer with an entry that is still put off, and was made there, goes to the machine.** The entry may never
    end, or be refuted: `box(n) => {a: n, b: spin(n)}` hung. Later it could go back still put off. That needs a
    way to fall back after the answer was given.
+   **What may perform an effect is not answered but given back**, for the machine to go on with (2026-12-28, `EFFECTS.md`).
 4. **What was handed in goes back as the same value**, still put off if it was. Without this, halving was no
    faster than on the machine.
 5. **A refutation, a stack that runs out, or anything not compiled:** the machine evaluates the call, so reasons
@@ -188,7 +189,7 @@ with the same counts, outcomes and reasons as the machine. The tests compare the
 4. **Done:** a measured policy for when to enter, including short programs.
 5. **Done** with each step (`README.md`, under what is checked): checks: planted faults for the new parts, and `m4` with claims compared.
 
-Not included: deep recursion (typed letters and squares), effects or cells inside compiled code, compiling
+Not included: deep recursion (typed letters and squares), effects performed or cells awaited in compiled code, compiling
 specialized functions during a run, and Wasm.
 
 ## Decided by the user, 2026-12-23

@@ -7,7 +7,7 @@
 // What refuses throws REFUSE. Whoever runs the code takes both up (index.ts).
 
 import { carriesOf, givesOf, harmless, needsOf, type Needs } from "./infer.js";
-import { partsOf, PRIMITIVES, Unsupported, type Binding, type Func, type Kind, type Node } from "./ir.js";
+import { partsOf, PRIMITIVES, Unsupported, type Binding, type Func, type Kind, type Left, type Node } from "./ir.js";
 import { runtimeNames, type Mode } from "./runtime-js.js";
 
 const JS: Readonly<Record<string, string>> = { lt: "<", gt: ">", le: "<=", ge: ">=", eq: "===", add: "+", sub: "-", mul: "*", div: "/" };
@@ -95,7 +95,11 @@ class Shared {
   readonly read = new Set<number>();
   readonly shapes = new Map<string, readonly number[]>();
   readonly used = new Set<number>();
+  readonly lefts: Left[] = [];
   constructor(readonly symbols: Symbols, readonly claims: Symbols) {}
+  left(l: Left): number {
+    return this.lefts.push(l) - 1;
+  }
   symbol(s: object): number {
     const i = this.symbols.number(s);
     this.used.add(i);
@@ -230,6 +234,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       case "spread": return to(`spread(${bare(n.args[0], held)}, ${bare(n.args[1], held)})`, "any");
       case "let": return expr(n.body, want, held);
       case "refuse": return "R()";
+      case "rest": throw new Error("what is left stands inside something");
     }
   };
   /** A function as a value. What it reads of this one is read when it is called. */
@@ -374,6 +379,14 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     if (n.op === "if") return `${pad}if (${expr(n.args[0], "bool", held)}) {\n${run(n.args[1], held, pad + "  ", sink)}${pad}} else {\n${run(n.args[2], held, pad + "  ", sink)}${pad}}\n`;
     if (n.op === "claim") return `${pad}if (!${expr(n.args[0], "bool", held)}) R();\n${counted(n.site, (t) => `${pad}${t};\n`) ?? ""}${run(n.args[1], held, pad, sink)}`;
     if (n.op === "after") return `${pad}${expr(n.args[0], "any", held)};\n${run(n.args[1], held, pad, sink)}`;
+    if (n.op === "rest") {
+      const values = n.args.slice(0, n.reads).map((a) => {
+        if (a.op !== "bound" || held.has(a.binding)) return put(a, held);
+        variables.add(a.binding);
+        return `(v${a.binding.id} === undefined ? undefined : ${as(`v${a.binding.id}`, a.binding.kind, "any")})`;
+      });
+      return `${pad}throw new Leave(lefts[${shared.left(n.left)}], [${values.join(", ")}]);\n`;
+    }
     if (sink !== "return") return `${pad}v${sink.id} = ${expr(n, sink.kind, held)};\n`;
     if (n.op === "call" && n.callee === f) {
       // A call of itself as its value goes round: no room is taken for each turn.
@@ -415,6 +428,8 @@ export interface Emitted {
   /** HOST.asked gives what the machine has for a constant, by the number of its function. */
   /** HOST.sources: for each function that is a constant, what the kernel evaluates to the same value. */
   readonly sources: readonly (object | undefined)[];
+  /** HOST.lefts: the parts left to the machine. HOST.Leave is thrown with one, and the values it reads. */
+  readonly lefts: readonly Left[];
 }
 /** `symbols` and `claims`: how those already compiled on the same runtime number them. `last`: how many parameters `closed` takes. */
 export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols(), claims = new Symbols(), last = 0): Emitted {
@@ -422,6 +437,6 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
   const nows = new Map<Func, string>();
   const text = funcs.map((f) => func(f, mode, shared, nows)).join("\n");
   const now = nows.get(funcs[0]);
-  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked } = HOST;\nlet q;\n`;
-  return { symbols: symbols.all, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\nreturn { run: f0, value: ${codeOf(funcs[0], [], now)}, closed: ${closedOver(funcs[0], last, now)} };\n` };
+  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave } = HOST;\nlet q;\n`;
+  return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\nreturn { run: f0, value: ${codeOf(funcs[0], [], now)}, closed: ${closedOver(funcs[0], last, now)} };\n` };
 }

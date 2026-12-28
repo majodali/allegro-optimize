@@ -36,6 +36,8 @@ export function needsOf(n: Node, memo: Map<Binding, Needs>): Needs {
     case "write": return needsOf(n.args[0], memo);
     case "carried": case "put": return all(n.args.slice(0, 2));
     case "let": return needsOf(n.body, memo);
+    // What is needed only after an effect may never end: it is not worked out before.
+    case "rest": return all(n.args.slice(n.reads));
     default: return all(n.args);
   }
 }
@@ -83,7 +85,7 @@ export function givesOf(n: Node, f: Func, bound: (b: Binding) => Gives = (b) => 
     case "claim": case "after": return givesOf(n.args[1], f, bound, result);
     case "call": return result(n.callee);
     case "let": return givesOf(n.body, f, bound, result);
-    case "refuse": return undefined;
+    case "refuse": case "rest": return undefined;
     default: return "any";
   }
 }
@@ -149,7 +151,7 @@ function demands(funcs: readonly Func[]): Map<Func, Set<Use>[]> {
   for (const f of funcs) if (f.fields) {
     ask(f.body, "whole", f);
     each(f, (n) => {
-      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : [];
+      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : n.op === "rest" ? n.args.slice(0, n.reads) : [];
       for (const a of kept) ask(a, "whole", f);
     });
   }

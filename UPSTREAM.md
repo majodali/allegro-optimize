@@ -5,7 +5,7 @@ These files are copied unchanged from `majodali/allegro` at commit
 from the same commit, and list it here. Note here any copied file we change. Until 2026-12-28 the pin was
 `e3f8088e` (2026-12-17); `REPIN.md` tells of the move.
 
-**Changed here**, so that the machine can ask something else to answer a call (about 230 lines):
+**Changed here**, so that the machine can ask something else to answer a call (about 240 lines):
 
 - `next/kernel/machine-enter.ts` is ours: Allegro has no such file. It holds what may answer, what the machine lends it, and how it is asked.
 - `next/kernel/machine.ts`: `machineWith` makes a machine that asks. `createMachine` gives the machine as Allegro has it, which

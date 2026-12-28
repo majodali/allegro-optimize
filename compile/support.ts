@@ -8,7 +8,9 @@ import type { ClaimRecord, Kernel, Rest, Value } from "../next/kernel/interface.
 import { load } from "../next/kernel/saved-program.js";
 import type { ClaimResult } from "../next/launch/launcher.js";
 import { shipped } from "../next/prims/index.js";
-import { createCompiling } from "./enter.js";
+import { launch } from "../next/launch/launcher.js";
+import { output } from "../next/launch/output.js";
+import { createCompiling, enteredBy } from "./enter.js";
 import { compile, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
@@ -194,3 +196,32 @@ export const chance = (seed: number) => (n: number): number => {
   t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
+
+/** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
+export type Variant = "machine" | "reference" | "compiled" | "late";
+export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
+
+export async function ran(text: string, variant: Variant, budget?: number) {
+  let k: Kernel | undefined;
+  const { lines, end, ...rest } = await launch({
+    createKernel: () => (k = kernelOf(variant)),
+    program: emitTimed(text).program,
+    configuration: { ceiling: ["output"], ...(budget === undefined ? {} : { steps: budget }) },
+    target: { capabilities: [output], primitives: shipped },
+  });
+  const { steps, ...how } = end as typeof end & { steps?: number };
+  return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), claims: rest.result!.claims };
+}
+/** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. `spare`: how many steps more it may take, for an argument asked for before the machine reads it. */
+export async function same(text: string, spare = 0) {
+  const [alone, calling] = [await ran(text, "machine"), await ran(text, "compiled")];
+  assert.deepEqual(calling.did, alone.did);
+  assert.deepEqual(claimsDiffer(alone.claims, calling.claims), []);
+  assert.ok(calling.steps <= alone.steps + spare, `${calling.steps} steps, and ${alone.steps} on the machine alone`);
+  assert.deepEqual((await ran(text, "compiled", alone.steps + spare)).did, alone.did);
+  const late = await ran(text, "late", alone.steps + spare);
+  assert.deepEqual(late.did, alone.did);
+  assert.deepEqual(claimsDiffer(alone.claims, late.claims), []);
+  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
+}
+export const program = (text: string): string => `capability output\n${text}\n`;

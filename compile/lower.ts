@@ -5,10 +5,10 @@
 // functions, and the metadata fields these carry. What a function reads of those around it is handed to it as more parameters. It reads the kernel's own classes, as the survey does.
 
 import type { Kernel, Rest, Value } from "../next/kernel/interface.js";
-import { Bits, CellV, Decided, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, Refuted, RULES, Struct, Sym, Writer, type V } from "../next/kernel/values.js";
+import { Bits, CellV, Decided, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, Refuted, RULES, ScopeV, Struct, Sym, Writer, type V } from "../next/kernel/values.js";
 import { shipped } from "../next/prims/index.js";
 import { infer } from "./infer.js";
-import { Binding, Func, partsOf, PRIMITIVES, Unsupported, type Node } from "./ir.js";
+import { Binding, Func, partsOf, PRIMITIVES, Unsupported, type Left, type Node } from "./ir.js";
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
 const NAMES = new Map(shipped.map((p) => [p.hash, p.name] as const));
@@ -42,7 +42,7 @@ type Scope = NameRef["scope"];
 type Named = Binding | { readonly fn: Fn; readonly env: Env | undefined } | { readonly tied: V; readonly env: Env; /** What the kernel evaluates to it. */ readonly source: V };
 /** What is in scope: the names of a block written in a function, a function's parameters, or a scope of the program around them. */
 type Env =
-  | { readonly names: Map<Sym, Named>; readonly outer: Env | undefined }
+  | { readonly names: Map<Sym, Named>; /** What each is bound to, as written. */ readonly written: Map<Sym, V>; readonly outer: Env | undefined }
   | { readonly params: readonly Param[]; readonly func: Func; readonly outer: Env | undefined }
   /** `outer` is where a value put off stands: what its own scope does not hold is read there. */
   | { readonly scope: Scope; readonly outer?: Env };
@@ -240,9 +240,10 @@ function settleClaims(funcs: readonly Func[], inlined: readonly Node[]): void {
 /**
  * The functions compiled together: the first is the one asked for. `fields`: they may be given values that carry
  * some. `handed`: the first is called as a function handed over, by code that hands what it may not need unevaluated.
- * `counting`: the machine calls it, and counts the claims it decides.
+ * `counting`: the machine calls it, and counts the claims it decides. `leaving`: the machine takes back what is left of a
+ * body where that may perform an effect or wait ("rest" in ir.ts). It tells which claims are counted as ones that wait.
  */
-export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false): readonly Func[] {
+export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false): readonly Func[] {
   const funcs: Func[] = [];
   const rests = new Set<object>();
   const value = (v: V): V => seenThrough(v, (r) => void rests.add(r));
@@ -266,7 +267,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     funcs.push(f);
     const it = f;
     pending.push(() => {
-      it.body = node(fn.body, { params: fn.params, func: it, outer: env }, it);
+      it.body = tail(fn.body, { params: fn.params, func: it, outer: env }, it);
     });
     return f;
   };
@@ -447,6 +448,25 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     }
     return contentOf(v, env, f);
   };
+  /** The bindings written out in a block, each lowered when it is read; undefined where the block is refused. */
+  const blockOf = (given: V, env: Env | undefined, f: Func): Env | undefined => {
+    if (!(given instanceof Struct)) throw new Unsupported("a block's bindings are worked out at a run");
+    const [names, written] = [new Map<Sym, Named>(), new Map<Sym, V>()];
+    const inner: Env = { names, written, outer: env };
+    for (const [key, e0] of given.entries) {
+      const name = key === null ? undefined : value(key);
+      if (!(name instanceof Sym) || names.has(name)) return undefined;
+      const e = value(e0);
+      written.set(name, e0);
+      if (e instanceof Fn) names.set(name, { fn: e, env: inner });
+      else {
+        const b = new Binding(bindings++, name.fqn, f);
+        names.set(name, b);
+        unworked.set(b, () => node(e, inner, f));
+      }
+    }
+    return inner;
+  };
   const contentOf = (v: V, env: Env | undefined, f: Func): Node => {
     if (v instanceof Bits) {
       if (v.bitLength === 1) return { op: "truth", value: (v.bytes[0] & 1) === 1 };
@@ -522,22 +542,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       }
       if (op === "claim") throw new Unsupported("it uses the outcome of a claim as a value");
       if (op === "block") {
-        const given = value(v.args[0]);
-        if (!(given instanceof Struct)) throw new Unsupported("a block's bindings are worked out at a run");
-        const names = new Map<Sym, Named>();
-        const inner: Env = { names, outer: env };
-        for (const [key, e0] of given.entries) {
-          const name = key === null ? undefined : value(key);
-          if (!(name instanceof Sym) || names.has(name)) return { op: "refuse" };
-          const e = value(e0);
-          if (e instanceof Fn) names.set(name, { fn: e, env: inner });
-          else {
-            const b = new Binding(bindings++, name.fqn, f);
-            names.set(name, b);
-            unworked.set(b, () => node(e, inner, f));
-          }
-        }
-        return { op: "let", body: node(v.args[1], inner, f) };
+        const inner = blockOf(value(v.args[0]), env, f);
+        return inner === undefined ? { op: "refuse" } : { op: "let", body: node(v.args[1], inner, f) };
       }
       throw new Unsupported(`the kernel's ${op} is not compiled`);
     }
@@ -558,8 +564,287 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     return b;
   };
 
+  /** Where a name is bound, and to what, as written. */
+  const writtenAt = (s: Sym, env: Env | undefined): readonly [V, Env] | undefined => {
+    for (let e = env; e !== undefined; e = e.outer) {
+      if ("names" in e && e.written.has(s)) return [e.written.get(s) as V, e];
+      if ("scope" in e) for (let at: Scope | undefined = e.scope; at !== undefined; at = at.parent) {
+        const b = at.bindings.get(s);
+        if (b !== undefined) return [b.value, { scope: at }];
+      }
+    }
+    return undefined;
+  };
+  const [quiet, loud] = [new Map<V, Set<object | undefined>>(), new Map<V, Set<object | undefined>>()];
+  /**
+   * True where an effect, `then` or an unfilled cell is reached from a value, whether or not evaluating it comes to that. So
+   * a function that performs, held as a value, counts too: compiled code never calls one but in place of its own value.
+   */
+  const performs = (root: V, env: Env | undefined): boolean => {
+    if (loud.get(root)?.has(placeOf(env))) return true;
+    if (!reachesEffect(root, env)) return false;
+    loud.set(root, (loud.get(root) ?? new Set()).add(placeOf(env)));
+    return true;
+  };
+  const reachesEffect = (root: V, env: Env | undefined): boolean => {
+    const met: [V, object | undefined][] = [];
+    const toRead: (readonly [V, Env | undefined])[] = [[root, env]];
+    for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
+      const [v, at] = next;
+      if (v instanceof Bits && v.fields === undefined) continue;
+      if (v instanceof Prim) {
+        if (v.declaration.purity === "pure") continue;
+        return forget(met);
+      }
+      if (v instanceof KernelPrim) {
+        if (v.name !== "then") continue;
+        return forget(met);
+      }
+      let places = quiet.get(v);
+      if (places === undefined) quiet.set(v, (places = new Set()));
+      if (places.has(placeOf(at))) continue;
+      places.add(placeOf(at));
+      met.push([v, placeOf(at)]);
+      if (met.length > MOST_PARTS) throw new Unsupported("it is too large");
+      if (v instanceof Lazy) toRead.push(v.done ? [v.value, undefined] : [v.value, scopeOf(v, at)]);
+      else if (v instanceof CellV) {
+        if (!v.filled) return forget(met);
+        toRead.push([v.value as V, undefined]);
+      } else if (v instanceof Param) {
+        const p = paramOf(v, at);
+        if (p !== undefined && "given" in p) toRead.push([p.given, undefined]);
+      } else if (v instanceof Sym || v instanceof NameRef) {
+        const to = v instanceof Sym ? writtenAt(v, at) : writtenAt(v.sym, { scope: v.scope });
+        if (to !== undefined) toRead.push(to);
+      } else if (v instanceof Expr) for (const x of [v.fn, ...v.args]) toRead.push([x, at]);
+      else if (v instanceof Fn) toRead.push([v.body, at]);
+      else if (v instanceof Struct) for (const [, e] of v.entries) toRead.push([e, at]);
+      if (v instanceof Bits || v instanceof Struct || v instanceof Fn) for (const x of v.fields?.values() ?? []) toRead.push([x, at]);
+    }
+    return false;
+  };
+  /** What was met on the way to an effect is not known to be quiet. */
+  const forget = (met: readonly (readonly [V, object | undefined])[]): true => {
+    for (const [v, place] of met) quiet.get(v)?.delete(place);
+    return true;
+  };
+
+  /** The value of a function, or what is left of it where it comes to something that may perform. */
+  const tail = (v0: V, env: Env | undefined, f: Func): Node => {
+    if (!leaving) return node(v0, env, f);
+    const v = value(v0);
+    if (!performs(v, env)) return node(v0, env, f);
+    if (++nodes > LARGEST) throw new Unsupported("it is too large");
+    if (++depth > 1_000) throw new Unsupported("it is nested too deep");
+    try {
+      return (v instanceof Expr ? partly(v, env, f) : undefined) ?? restOf(v, env, f);
+    } finally {
+      depth--;
+    }
+  };
+  /** An expression that may perform, evaluated as far as may be; undefined where that is not at all. */
+  const partly = (v: Expr, env: Env | undefined, f: Func): Node | undefined => {
+    const head = primitiveOf(value(v.fn), env);
+    if (head instanceof Prim) return undefined;
+    if (head instanceof KernelPrim) {
+      if (v.args.length !== head.arity) return undefined;
+      const [first, second, third] = v.args;
+      if (head.name === "if") return performs(first, env) ? undefined : { op: "if", args: [node(first, env, f), tail(second, env, f), tail(third, env, f)] };
+      // Once the first is worked out, and has performed nothing, both only go on with the second.
+      if (head.name === "also" || head.name === "then") return sequel(v, value(first), second, env, f);
+      if (head.name === "block" && value(first) instanceof Struct) {
+        const inner = blockOf(value(first), env, f);
+        return inner && { op: "let", body: tail(second, inner, f) };
+      }
+      return undefined;
+    }
+    const callee = calleeOf(head, env);
+    if (callee === undefined || callee.fn.params.length !== v.args.length || k.moduleOf(callee.fn as unknown as Value) !== undefined) return undefined;
+    if (v.args.some((a) => performs(a, env))) return undefined;
+    const to = funcOf(callee.fn, callee.env, callee.name);
+    return use({ op: "call", callee: to, args: v.args.map((a) => node(a, env, f)) }, to, f, callee.fn, callee.env);
+  };
+  /** Where the first part of a sequence comes to an end with no effect: how many such places its conditions lead to. */
+  const quietEnds = (v0: V, env: Env | undefined): number => {
+    const v = value(v0);
+    if (!performs(v, env)) return 1;
+    return isTest(v, env) ? quietEnds(v.args[1], env) + quietEnds(v.args[2], env) : 0;
+  };
+  const isTest = (v: V, env: Env | undefined): v is Expr => {
+    const head = v instanceof Expr && v.args.length === 3 ? primitiveOf(value(v.fn), env) : undefined;
+    return head instanceof KernelPrim && head.name === "if" && !performs((v as Expr).args[0], env);
+  };
+  /** What is called: a primitive read from a structure of the program too, as a capability's parts are. */
+  const headOf = (v: Expr, env: Env | undefined): V => {
+    const head = primitiveOf(value(v.fn), env);
+    if (!(head instanceof Expr) || head.args.length !== 2) return head;
+    const [get, key] = [primitiveOf(value(head.fn), env), value(head.args[1])];
+    let [from, at]: readonly [V, Env | undefined] = [value(head.args[0]), env];
+    for (let i = 0; i < 8 && (from instanceof Sym || from instanceof NameRef || from instanceof Lazy); i++) {
+      const to: readonly [V, Env] | undefined = from instanceof Lazy ? [from.value, scopeOf(from, at)] : from instanceof Sym ? writtenAt(from, at) : writtenAt(from.sym, { scope: from.scope });
+      if (to === undefined) return head;
+      [from, at] = [value(to[0]), to[1]];
+    }
+    if (!(get instanceof KernelPrim && get.name === "get" && from instanceof Struct)) return head;
+    const name = key instanceof Quoted ? key.inner : key;
+    const entry = from.entries.find(([k]) => k !== null && value(k) === name);
+    const to = entry === undefined ? undefined : primitiveOf(value(entry[1]), at);
+    return to instanceof Prim ? to : head;
+  };
+  /**
+   * What a function needs of its parameters before it performs anything or waits, by the parts it evaluates first.
+   * `deep`: how many calls it looks through.
+   */
+  const needsFirst = (v0: V, env: Env | undefined, deep = 3): Param[] => {
+    const v = value(v0);
+    if (v instanceof Param) return [v];
+    if (!(v instanceof Expr)) return [];
+    const head = headOf(v, env);
+    const all: Param[] = [];
+    for (const a of firstOf(v, head, env, deep)) all.push(...needsFirst(a, env, deep));
+    return all;
+  };
+  /** The arguments surely evaluated, in their order, up to one that may perform: that one is the last. */
+  const firstOf = (v: Expr, head: V, env: Env | undefined, deep: number): V[] => {
+    let of: readonly V[] = [];
+    if (head instanceof Prim) of = v.args.length === head.declaration.arity ? v.args : [];
+    else if (head instanceof KernelPrim) of = v.args.length === head.arity && /^(if|also|then|claim|same|kind|count|key|get)$/.test(head.name) ? v.args.slice(0, 1) : [];
+    else {
+      const callee = deep === 0 ? undefined : calleeOf(head, env);
+      if (callee === undefined || callee.fn.params.length !== v.args.length) return [];
+      const { fn } = callee;
+      of = [...new Set(needsFirst(fn.body, callee.env, deep - 1))].flatMap((p) => (fn.params.includes(p) ? [v.args[fn.params.indexOf(p)]] : []));
+    }
+    const at = of.findIndex((a) => performs(a, env));
+    return at < 0 ? [...of] : of.slice(0, at + 1);
+  };
+  /**
+   * A line of a body stands in a claim that its value is no failure. This finds what is evaluated first in such a claim, and
+   * gives how the claim is made of something else in its place. All around it performs nothing and surely evaluates it.
+   */
+  const lineOf = (v: V, env: Env | undefined): { readonly part: V; readonly put: (x: V) => V } => {
+    const whole = { part: v, put: (x: V) => x };
+    // What is left of a claim that waits is told as itself.
+    if (!(v instanceof Expr) || (leaving as (claim: Expr) => boolean)(v) || !performs(v, env)) return whole;
+    const head = primitiveOf(value(v.fn), env);
+    const check = head instanceof Fn && head.fields === undefined && v.args.length === 1 && head.params.length === 1 && open(head).size === 0 && !performs(head, env) && needsFirst(head.body, undefined).includes(head.params[0]);
+    if (!check && !(head instanceof KernelPrim && v.args.length === head.arity && (head.name === "claim" || head.name === "if") && !v.args.slice(1).some((a) => performs(a, env)))) return whole;
+    const inner = lineOf(value(v.args[0]), env);
+    return {
+      part: inner.part,
+      put: (x) => {
+        const made = new Expr(v.fn, [inner.put(x), ...v.args.slice(1)]);
+        made.at = v.at;
+        // It is counted as the claim written.
+        if (head instanceof KernelPrim && head.name === "claim") made.site = v.site ?? v;
+        return made;
+      },
+    };
+  };
+  /**
+   * A sequence: what follows is gone on with where the first part performs nothing. Where it does, that branch of it and what follows
+   * are left. What follows is compiled once at most, or its size would double with each such line.
+   */
+  const sequel = (whole: Expr, first: V, second: V, env: Env | undefined, f: Func): Node | undefined => {
+    const { part, put } = lineOf(first, env);
+    if (quietEnds(part, env) > 1 || (performs(part, env) && !isTest(part, env))) return undefined;
+    const from = (v0: V, took?: { readonly is: Param; readonly test: Expr }): Node => {
+      const v = value(v0);
+      if (isTest(v, env) && performs(v, env)) {
+        const by = { is: took?.is ?? new Param("took"), test: v };
+        return { op: "if", args: [node(v.args[0], env, f), from(v.args[1], by), from(v.args[2], by)] };
+      }
+      // The claim rests on the tests that led to the branch too: it is held as one that a value which rests on them has taken.
+      if (performs(v, env)) return restOf(new Expr(whole.fn, [put(took === undefined ? v : new Expr(took.test.fn, [took.is, v, took.is])), second]), env, f, took?.is, before(v, env, f));
+      const line = put(v);
+      return isClaim(line) ? { op: "claim", ...(counting ? { site: isClaim(first) ? first : line } : {}), args: [node(line.args[0], env, f), tail(second, env, f)] } : { op: "after", args: [node(line, env, f), tail(second, env, f)] };
+    };
+    return from(part);
+  };
+  /** What the machine surely evaluates of an expression before it performs anything or waits. */
+  const before = (v0: V, env: Env | undefined, f: Func): Node[] => {
+    const v = value(v0);
+    if (!performs(v, env)) return [node(isClaim(v) ? v.args[0] : v, env, f)];
+    if (!(v instanceof Expr)) return [];
+    return firstOf(v, headOf(v, env), env, 3).flatMap((a) => before(a, env, f));
+  };
+  const isClaim = (v: V): v is Expr => v instanceof Expr && v.args.length === 1 && value(v.fn) instanceof KernelPrim && (value(v.fn) as KernelPrim).name === "claim";
+  /**
+   * A part left to the machine, which evaluates it as written, in a scope that holds what it reads. `took`: a parameter in it that
+   * stands for true. `needed`: what is evaluated before it performs anything.
+   */
+  const restOf = (v: V, env: Env | undefined, f: Func, took?: Param, needed = before(v, env, f)): Node => {
+    type Level = Env & object;
+    /** What is read of each place around it, and where among the values each is. */
+    const params = new Map<Level, Map<Param, number>>();
+    const names = new Map<Level, Map<Sym, number | undefined>>();
+    const reads: Node[] = [];
+    const toRead: (readonly [V, Env | undefined])[] = [[v, env]];
+    const levelOf = (x: Param | Sym, from: Env | undefined): Level => {
+      for (let e = from; e !== undefined; e = e.outer) {
+        if ("scope" in e) {
+          if (e.outer !== undefined) throw new Unsupported("what is left of it stands in a value put off");
+          return e;
+        }
+        if (x instanceof Param ? "params" in e && e.params.includes(x) : "names" in e && e.names.has(x)) return e;
+      }
+      throw new Unsupported("what is left of it reads what is not in it");
+    };
+    for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
+      const [part, at] = next;
+      for (const x of open(part)) {
+        if (x === took) continue;
+        const e = levelOf(x, at);
+        if ("params" in e) {
+          const own = params.get(e) ?? new Map<Param, number>();
+          params.set(e, own);
+          if (!own.has(x as Param)) own.set(x as Param, reads.push(f.reads({ owner: e.func, from: e.params.indexOf(x as Param) })) - 1);
+        } else if ("names" in e) {
+          const own = names.get(e) ?? new Map<Sym, number | undefined>();
+          names.set(e, own);
+          if (own.has(x as Sym)) continue;
+          const [n, written] = [e.names.get(x as Sym) as Named, e.written.get(x as Sym) as V];
+          const known = n instanceof Binding && !performs(written, e);
+          own.set(x as Sym, known ? reads.push(f.reads({ owner: n.owner, from: worked(n) })) - 1 : undefined);
+          // One that is not worked out by then is bound as it is written.
+          if (!known || n.owner === f) toRead.push([written, e]);
+        }
+      }
+    }
+    const scopeIn = (e: Env | undefined, values: readonly (V | undefined)[], made: Map<Level, ScopeV>): ScopeV => {
+      if (e === undefined) return new ScopeV(undefined);
+      if ("scope" in e) return e.scope;
+      let s = made.get(e);
+      if (s !== undefined) return s;
+      const outer = scopeIn(e.outer, values, made);
+      if ("params" in e) s = new ScopeV(outer, new Map([...(outer.params ?? []), ...[...(params.get(e) ?? [])].map(([p, i]) => [p, values[i] as V] as const)]));
+      else {
+        s = new ScopeV(outer);
+        for (const [name, i] of names.get(e) ?? []) {
+          const written = e.written.get(name) as V;
+          const x = (i === undefined ? undefined : values[i]) ?? (written instanceof Expr || written instanceof Sym || written instanceof Struct ? new Lazy(written, s) : written);
+          s.bindings.set(name, { value: x, memo: undefined, rests: [] });
+        }
+      }
+      made.set(e, s);
+      return s;
+    };
+    const taken = took === undefined ? undefined : reads.push({ op: "truth", value: true }) - 1;
+    const scope = (values: readonly (V | undefined)[]): ScopeV => {
+      const s = scopeIn(env, values, new Map());
+      return took === undefined ? s : new ScopeV(s, new Map([...(s.params ?? []), [took, values[taken as number] as V]]));
+    };
+    const left: Left = { part: v, scope: scope as Left["scope"] };
+    return { op: "rest", left, reads: reads.length, args: [...reads, ...needed] };
+  };
+
   funcOf(root, undefined, "root").asValue ||= handed;
   for (let next = pending.shift(); next !== undefined; next = pending.shift()) next();
+  // Where nothing comes before what is left, the machine may as well evaluate it all.
+  for (let n = funcs[0].body; n.op === "let" || n.op === "rest"; ) {
+    if (n.op === "rest") throw new Unsupported("it may perform an effect or wait from the start");
+    n = n.body;
+  }
   // What a function reads of those around it is handed over wherever it is used, and so read there too.
   for (let changed = true; changed; ) {
     changed = false;

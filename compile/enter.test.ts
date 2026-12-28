@@ -18,36 +18,7 @@ import { output, outputWrite } from "../next/launch/output.js";
 import { shipped } from "../next/prims/index.js";
 import { createCompiling, enteredBy } from "./enter.js";
 import { compile } from "./index.js";
-import { claimsDiffer, createLate, exported, shown, STEPS, value } from "./support.js";
-
-/** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-type Variant = "machine" | "compiled" | "late";
-const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
-
-async function ran(text: string, variant: Variant, budget?: number) {
-  let k: Kernel | undefined;
-  const { lines, end, ...rest } = await launch({
-    createKernel: () => (k = kernelOf(variant)),
-    program: emitTimed(text).program,
-    configuration: { ceiling: ["output"], ...(budget === undefined ? {} : { steps: budget }) },
-    target: { capabilities: [output], primitives: shipped },
-  });
-  const { steps, ...how } = end as typeof end & { steps?: number };
-  return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), claims: rest.result!.claims };
-}
-/** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. */
-async function same(text: string) {
-  const [alone, calling] = [await ran(text, "machine"), await ran(text, "compiled")];
-  assert.deepEqual(calling.did, alone.did);
-  assert.deepEqual(claimsDiffer(alone.claims, calling.claims), []);
-  assert.ok(calling.steps <= alone.steps, `${calling.steps} steps, and ${alone.steps} on the machine alone`);
-  assert.deepEqual((await ran(text, "compiled", alone.steps)).did, alone.did);
-  const late = await ran(text, "late", alone.steps);
-  assert.deepEqual(late.did, alone.did);
-  assert.deepEqual(claimsDiffer(alone.claims, late.claims), []);
-  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
-}
-const program = (text: string): string => `capability output\n${text}\n`;
+import { claimsDiffer, exported, kernelOf, program, ran, same, shown, STEPS, value, type Variant } from "./support.js";
 
 test("the speed programs are answered by compiled code, and no work is done twice", async () => {
   const typed = read(`${SPEED_DIR}/typed.alg`);
@@ -477,12 +448,15 @@ test("a host that listens is told every call, and a slice still pauses", () => {
 const turns = (body: string, n = 12): string => program(`${SAY}twice(f, x) => f(f(x))\nnine = id(attempted(2) * 9)\nattempted(n) => count(attempt([1, n], 1000)) - 1\nid(x) => x\ngo(i) =>\n${body.split("\n").map((l) => `  ${l}`).join("\n")}\n  if i == 0 then 0 else go(i - 1)\ngo(${n})`);
 const ANEW = "what it was handed is not compiled: it is made anew at each call";
 
+/** A loop of 300 turns that are the machine's, as each begins with an effect. */
+const turns300 = (acc: string): string => `go(i, acc) =>\n  if i == 0 then say(acc) else\n    output.write("")\n    go(i - 1, ${acc})\nsay(n) => output.write(int.text(n))\ngo(300, 0)`;
+
 test("a function made anew at each turn is compiled by itself once, and then as one with those after it", async () => {
-  const go = (turn: string) => same(program(`twice(f, x) => f(f(x))\ngo(i, acc) => if i == 0 then say(acc) else go(i - 1, ${turn})\nsay(n) => output.write(int.text(n))\ngo(300, 0)`));
+  const go = (turn: string) => same(program(`twice(f, x) => f(f(x))\n${turns300(turn)}`));
   const called = await go("((x) => x + i)(acc)");
-  assert.deepEqual([called.lines, called.compiled <= 5, called.answered >= 299], [["45150"], true, true]);
+  assert.deepEqual([called.lines.slice(300), called.compiled <= 5, called.answered >= 299], [["45150"], true, true]);
   const handed = await go("twice((x) => x + i, acc)");
-  assert.deepEqual([handed.lines, handed.compiled <= 5, handed.answered >= 299, handed.left[ANEW]], [["90300"], true, true, undefined]);
+  assert.deepEqual([handed.lines.slice(300), handed.compiled <= 5, handed.answered >= 299, handed.left[ANEW]], [["90300"], true, true, undefined]);
 });
 
 test("what is made in a body reads its own values, whatever they are and whichever were made before it", async () => {
@@ -551,7 +525,7 @@ test("a primitive handed over is called in compiled code, and an effect or an or
   const held = await same(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
   assert.deepEqual(held.lines, ["3", "called"]);
   assert.ok(held.answered >= 1);
-  assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait"], { "it performs an effect: output.write": 1 }]);
+  assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait"], { "it may perform an effect or wait from the start": 1 }]);
 });
 
 test("what a function handed over gives does not pile up in a long loop where it takes little work", async () => {
@@ -570,8 +544,8 @@ test("what a function handed over gives does not pile up in a long loop where it
 
 test("calls that wait for a call inside them are no failures", async () => {
   // Each turn needs what the turn before gives, so that all are open at once.
-  const { answered, lines } = await same(program("add(x, i) => x + i\ngo(i, acc) => if i == 0 then say(acc) else go(i - 1, add(acc, i))\nsay(n) => output.write(int.text(n))\ngo(300, 0)"));
-  assert.deepEqual([lines, answered >= 299], [["45150"], true]);
+  const { answered, lines } = await same(program("add(x, i) => x + i\n" + turns300("add(acc, i)")));
+  assert.deepEqual([lines.slice(300), answered >= 299], [["45150"], true]);
 });
 
 test("a call that needs very many arguments worked out goes to the machine", async () => {

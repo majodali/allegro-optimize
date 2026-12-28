@@ -9,7 +9,7 @@
 
 import type { Kernel } from "../next/kernel/interface.js";
 import { machineWith } from "../next/kernel/machine.js";
-import { Needed, OpenedCall, TakenOver, type Entering } from "../next/kernel/machine-enter.js";
+import { Needed, OpenedCall, Remaining, TakenOver, type Entering } from "../next/kernel/machine-enter.js";
 import { CellV, Expr, Fn, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 
@@ -27,6 +27,8 @@ const AFTER = 8;
  */
 const CREDIT = 3000;
 const EARNED = 2;
+/** Where a call takes fewer steps than this before the rest of it is given back, it is as one that comes to nothing. */
+const FEW = 3;
 /** So often a call open on the machine is tried, each time after twice as many calls. */
 const TRIED = 6;
 
@@ -35,6 +37,8 @@ export interface Entered {
   /** Calls the machine asked about. */
   asked: number;
   answered: number;
+  /** Of those, the calls that were given back in part, for the machine to go on with. */
+  parted: number;
   /** Of those, the calls that were open on the machine when they were answered. */
   takenOver: number;
   /** Claims decided in the calls answered. */
@@ -211,7 +215,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   let wasted = 0;
   /** What was spent on compiling. */
   let spent = 0;
-  const entered: Entered = { asked: 0, answered: 0, takenOver: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
+  const entered: Entered = { asked: 0, answered: 0, parted: 0, takenOver: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
   kept.set(k, entered);
   /** What is to be told of the call being answered, while it is not the one asked about. */
   let told: (() => void)[] | undefined;
@@ -288,6 +292,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     if ("value" in r) {
       entered.answered++;
       entered.takenOver++;
+      if (r.value instanceof Remaining) entered.parted++;
       return new TakenOver(w, r.value, () => tell.forEach((f) => f()));
     }
     // What it needs may be worked out by then. If its steps ran out, the machine goes on with the call: it is further.
@@ -348,8 +353,11 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     const r = call(given, steps);
     if ("spent" in r) return lent.spent();
     if ("value" in r) {
-      it.pause = 0;
       entered.answered++;
+      if (r.value instanceof Remaining) entered.parted++;
+      // Where little comes before what the machine goes on with, it does that sooner itself.
+      if (r.value instanceof Remaining && r.steps < FEW) failed();
+      else it.pause = 0;
       return r.value;
     }
     const all = (repeated.get(given) ?? 0) + wasted;

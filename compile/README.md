@@ -75,7 +75,8 @@ else c.reason;                       // why it stays on the machine
 
 ## Not compiled
 
-Effects, `then` and the other primitives that order them, cells, modules and keys, fields with another rule, the outcome
+Effects, `then` and the other primitives that order them, and cells: a function that comes to one is compiled up to it where the
+machine calls it, and gives back the rest (`EFFECTS.md`). Not compiled at all are modules and keys, fields with another rule, the outcome
 of a claim used as a value, a binding that reads itself other than through a
 function, and the primitive `bits.int`. Nor a function nested too deep for the
 compiler, which goes through it on the host's stack: a sum of 1,500 terms written out is.
@@ -192,6 +193,10 @@ does to a call that is open, a refuted argument, and the counts cleared at the s
 
 Structures with many keys: of 22 faults, 17 are caught, two of them by tests added for it. Of the other five one changes nothing, and four only cost
 time or a step. The whole suite also passed with the limit set to 1 key, so that nearly every structure with keys is a table.
+
+Effects given back (`effects.test.ts`, `EFFECTS.md`): of 39 faults, 25 are caught, five of them by tests added for it. Of the other 14, seven only make the
+compiler refuse a function, or compile one in vain. Seven are safeguards, or change nothing that is told: one is checked a second time, and three are about claims that specializing
+left to wait, for which no program was found. About 900 more programs that write, made at random, agreed with both kernels.
 
 ## Measured
 

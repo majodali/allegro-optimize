@@ -27,11 +27,13 @@ Node 22, after `npm ci`.
   `UPSTREAM.md` with any change made to it.
 - Allegro itself stays untouched: work here has only read it.
 - First scope: pure functions, no cells, arguments that can be evaluated eagerly. Lazy arguments,
-  effects and cells are to be discussed before work on them starts (lazy arguments since were: see below).
+  effects and cells are to be discussed before work on them starts (lazy arguments and effects since were: see below).
 - The first goals are the specialized parser and typed programs.
 - Step counts were ignored until the system worked. A worker thread comes later, for large functions only.
 - Compiled code may count fewer steps than the machine, and evaluates arguments lazily. It is a third kernel
   variant. What proves good goes to Allegro as proposals; nothing is merged back directly.
+- Effects are performed by the machine for now. Whether compiled code should run them itself is to be looked at again later. No line may be lost
+  that the machine writes, and loops that write at each turn may run at about the machine's speed (2026-12-28).
 - When to compile and enter a function was to be measured, with the first call for a start. It since was
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
@@ -40,7 +42,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 124 of 124 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 133 of 133 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -52,18 +54,21 @@ All steps of `compile/MACHINE.md` are done. Functions made in a body are compile
 written (`compile/instances.ts`). Compiling is paid for by calls, and a call open on the machine may be taken over once it is
 paid for (`compile/MACHINE.md`, "When to compile and enter").
 
+Effects stay the machine's. A function that may perform one is compiled up to it, and gives back what is left of its body for the machine to go on with
+(`compile/EFFECTS.md`, steps 1 to 3). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
+
 **Proposed next, not yet agreed:**
 
 1. An entry of an answer that nothing has read, given back still put off.
 2. A function made in compiled code given back in an answer. It goes to the machine now.
-3. Effects: a design is drafted in `compile/EFFECTS.md`, with four decisions for the user. Nothing of it is built. Of 148 `m4` functions 8 are not compiled. Three write output, three use `then`,
-   and two call a module. All `m4` calls that are handed what is not compiled are handed a function that writes output.
+3. Effects, step 4 of `compile/EFFECTS.md`: what is still put off, given back as such. This is also item 1.
 4. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads
    one around it. In a long fold its calls still pile up, until the machine takes over.
 5. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**
 
+- A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.

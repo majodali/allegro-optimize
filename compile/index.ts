@@ -11,11 +11,11 @@
 // claims it decides. Called by the machine it counts them (`told`).
 
 import type { Kernel, Limits, Rest, Value } from "../next/kernel/interface.js";
-import type { Lent } from "../next/kernel/machine-enter.js";
-import { Bits, CellV, Fn, type Expr, KernelPrim, Lazy, NameRef, Prim, Quoted, Struct, Sym, type V } from "../next/kernel/values.js";
+import { Remaining, type Lent } from "../next/kernel/machine-enter.js";
+import { Bits, CellV, Fn, type Expr, KernelPrim, Lazy, NameRef, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
-import { Unsupported, type Func, type Kind } from "./ir.js";
+import { Unsupported, type Func, type Kind, type Left } from "./ir.js";
 import { bytesText, callingOf, droppedByAll, lower } from "./lower.js";
 import { MANY, runtime, type Mode } from "./runtime-js.js";
 
@@ -78,6 +78,10 @@ class Fuel {
     }
     this.n -= steps;
   }
+}
+/** Thrown where a function comes to what the machine must evaluate, in place of its value: that part, and the values it reads. */
+class Leave {
+  constructor(readonly left: Left, readonly values: readonly unknown[]) {}
 }
 /** Thrown where code that knows nothing of fields is given a value that carries some. */
 const CARRIES = { name: "carries" };
@@ -220,12 +224,12 @@ class Reads {
 interface Kept { readonly x: object; readonly reads: Reads }
 const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0): Made => {
   const rt = runtimeOf(w, mode);
-  const { text, symbols, sources } = emitJs(funcs, mode, w.symbols, w.claims, last);
+  const { text, symbols, sources, lefts } = emitJs(funcs, mode, w.symbols, w.claims, last);
   const counting = w.lent !== undefined;
   const always = new Reads(false, counting);
   for (const r of funcs[0].rests) always.rests.add(r as Rest);
   const asked = (i: number): unknown => taken(funcs[i].asked as V, "any", made, always);
-  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked }), world: w, mode, fields: funcs[0].fields, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
+  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave }), world: w, mode, fields: funcs[0].fields, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
   return made;
 };
 
@@ -470,6 +474,16 @@ function keep(s: Struct, x: object, entries: readonly unknown[], made: Made): vo
   }
   all.set(s, { x: Object.assign(x, { from: s }), reads });
 }
+/** What compiled code may not have worked out, as the kernel holds it. */
+function entryGiven(to: Asked, e: unknown, made: Made): V {
+  if (e instanceof made.Thunk) {
+    const { from, v } = e as { from?: V; v?: unknown };
+    // To a host, what was handed over without fields goes back worked out, as all else does.
+    if (from !== undefined && (to.structure !== undefined || made.fields)) return from;
+    if (to.structure !== undefined && v === undefined) throw PUT_OFF;
+  }
+  return given(to, made.F(e), "any", made) as unknown as V;
+}
 /** What compiled code answers, as a value of the kernel. */
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   const { k, structure } = to;
@@ -477,15 +491,7 @@ function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   const from = (structure !== undefined || made.fields) && typeof x === "object" ? (x as { from?: Value }).from : undefined;
   // A constant goes back as its name: what that is tied to was worked out here, and not yet there.
   if (from !== undefined) return structure === undefined && ((from as unknown) instanceof NameRef || (from as unknown) instanceof Lazy) ? k.current(k.evaluate(from).value) : from;
-  const entry = (e: unknown): V => {
-    if (e instanceof made.Thunk) {
-      const { from, v } = e as { from?: V; v?: unknown };
-      // To a host, what was handed over without fields goes back worked out, as all else does.
-      if (from !== undefined && (structure !== undefined || made.fields)) return from;
-      if (structure !== undefined && v === undefined) throw PUT_OFF;
-    }
-    return given(to, made.F(e), "any", made) as unknown as V;
-  };
+  const entry = (e: unknown): V => entryGiven(to, e, made);
   const built = (entries: Struct["entries"]): Struct => (structure ?? ((all) => new Struct(all)))(entries);
   if (made.fields && x instanceof made.Carrying) {
     const content = settled(given(to, x.value, "any", made) as unknown as V);
@@ -520,12 +526,12 @@ function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
 
 /** The functions compiled: for values that carry no fields, or for any. A string is why they are not. `in`: for a way of holding an integer. */
 interface Version { readonly funcs: readonly Func[]; readonly in: (mode: Mode) => Made }
-/** Each version, compiled when first asked for. `last`: how many parameters at the end are what an instance has of its own. */
-const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0): ((fields: boolean) => Version | string) => {
+/** Each version, compiled when first asked for. `last`: how many parameters at the end are what an instance has of its own. `leaving`: as `lower` has it. */
+const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0, leaving = false): ((fields: boolean) => Version | string) => {
   const all = new Map<boolean, Version | string>();
   const compiled = (fields: boolean): Version | string => {
     try {
-      const funcs = lower(w.k, fn, fields, handed, w.lent !== undefined);
+      const funcs = lower(w.k, fn, fields, handed, w.lent !== undefined, leaving && (w.lent?.waits ?? false));
       const made: Partial<Record<Mode, Made>> = { numbers: make(w, funcs, "numbers", last) };
       return { funcs, in: (mode) => (made[mode] ??= make(w, funcs, mode, last)) };
     } catch (e) {
@@ -546,7 +552,7 @@ const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0): ((fields: bool
 const MAY_REST = "it may rest on an assumption, a sample or a limit";
 /** Why a call was left to the machine that may well be answered with less room taken: its own calls, later. */
 export const TOO_DEEP = "the host's stack ran out";
-type Outcome<T> = { readonly value: T; readonly by: Mode } | { readonly needs: Lazy } | { readonly why: string } | { readonly spent: true; readonly by: Mode };
+type Outcome<T> = { readonly value: T; readonly by: Mode; readonly steps: number } | { readonly needs: Lazy } | { readonly why: string } | { readonly spent: true; readonly by: Mode };
 /**
  * Runs a version in each way of holding an integer it takes, and the one for fields where a value carries some.
  * Each run may take this many steps. Those of a run that answers nothing are only told to the machine.
@@ -566,7 +572,7 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
         w.lent.wasted(w.fuel.used);
         return { why: MAY_REST };
       }
-      return { value, by: mode };
+      return { value, by: mode, steps: w.fuel.used };
     } catch (e) {
       if (e === SPENT) return { spent: true, by: mode };
       w.lent?.wasted(w.fuel.used);
@@ -606,8 +612,8 @@ function restsOf(made: Made): readonly Rest[] | undefined {
 }
 /** That of calls that read nothing that rests on anything, for as long as the constants have read no more. */
 const usual = new WeakMap<Made, { readonly size: number; readonly rests: readonly Rest[] | undefined }>();
-/** Tells the machine the claims a call decided, and what its answer and they may rest on; or false where it must decide them. */
-function told(w: World, lent: Lent, made: Made): boolean {
+/** What a call may rest on, as `restsOf`, kept where it is as usual. */
+function groundsOf(made: Made): readonly Rest[] | undefined {
   const { reads, always } = made;
   const plain = reads.empty && always.functions.size === 0 && always.kept.size === 0;
   let known = plain ? usual.get(made) : undefined;
@@ -615,8 +621,15 @@ function told(w: World, lent: Lent, made: Made): boolean {
     known = { size: always.rests.size, rests: restsOf(made) };
     if (plain) usual.set(made, known);
   }
-  if (known.rests === undefined) return false;
-  lent.answered(w.tally.size === 0 ? [] : [...w.tally].map(([n, times]) => [w.claims.all[n] as Expr, times] as const), known.rests, w.fuel.used - 1);
+  return known.rests;
+}
+/** The scope of what is worked out, which is evaluated in none. */
+const NOWHERE = new ScopeV(undefined);
+/** Tells the machine the claims a call decided, and what its answer and they may rest on; or false where it must decide them. */
+function told(w: World, lent: Lent, made: Made): boolean {
+  const rests = groundsOf(made);
+  if (rests === undefined) return false;
+  lent.answered(w.tally.size === 0 ? [] : [...w.tally].map(([n, times]) => [w.claims.all[n] as Expr, times] as const), rests, w.fuel.used - 1);
   return true;
 }
 
@@ -626,20 +639,37 @@ export const lend = (k: Kernel, lent: Lent): void => {
 };
 /**
  * A function as the machine calls it, with arguments that may not be worked out: it gives the answer, or an
- * argument, or a part of one, that it needs, or why the machine must evaluate the call, or that its steps ran out. A string is why it is
+ * argument, or a part of one, that it needs, or what is left for the machine to evaluate, or why it must evaluate the call, or that its steps ran out. A string is why it is
  * not compiled. `alone`: it is compiled by itself, and not as an instance of the function as written. Undefined where it is none.
  */
-export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: readonly V[], steps: number) => Outcome<V>) | string | undefined {
+export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: readonly V[], steps: number) => Outcome<V | Remaining>) | string | undefined {
   const w = worldOf(k);
   const shared = alone ? undefined : instanceOf(w, fn, lent);
   if (!alone && shared === undefined) return undefined;
-  const versions = shared?.versions ?? versionsOf(w, fn, true);
+  const versions = shared?.versions ?? versionsOf(w, fn, true, 0, true);
   const first = versions(false);
   if (typeof first === "string") return first;
   const to: Asked = { k, structure: lent.structure };
   const codeIn = (m: Made): CodeValue["code"] => (shared === undefined ? m.value : m.closed(...shared.own.map((v) => waiting(v, m, m.reads)))).code;
   // The machine has counted the call itself, so entering the function is free.
-  return (args, steps) => answered(w, versions, steps + 1, (m) => given(to, codeIn(m)(...args.map((a) => waiting(a, m, m.reads))), "any", m) as unknown as V);
+  return (args, steps) => answered(w, versions, steps + 1, (m) => {
+    let x: unknown;
+    try {
+      x = codeIn(m)(...args.map((a) => waiting(a, m, m.reads)));
+    } catch (e) {
+      if (!(e instanceof Leave)) throw e;
+            const rests = groundsOf(m);
+      if (rests === undefined) throw WEAKER;
+      // A claim in what is left rests on what the values it reads do.
+      const values = e.values.map((x) => {
+        if (x === undefined) return undefined;
+        const v = entryGiven(to, x, m);
+        return rests.length === 0 || (x instanceof m.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
+      });
+      return new Remaining(e.left.part as V, e.left.scope(values) as ScopeV);
+    }
+    return given(to, x, "any", m) as unknown as V;
+  });
 }
 
 export function compile(k: Kernel, f: Value): Compiled | NotCompiled {
