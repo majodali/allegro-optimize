@@ -34,7 +34,7 @@ Node 22, after `npm ci`.
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
 
-## Where it stands (2026-12-26)
+## Where it stands (2026-12-28)
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
@@ -57,8 +57,8 @@ written (`compile/instances.ts`).
    and two call a module. All `m4` calls that are handed what is not compiled are handed a function that writes output.
 4. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads
    one around it. In a long fold its calls still pile up, until the machine takes over.
-5. Compile less where it does not pay: of the 1.5 to 2.6 s an `m4` program takes, the machine evaluates for about 15 ms, and
-   the variant `compiled` for 150 to 220 ms, mostly compiling.
+5. Taking over a call that is already open on the machine. Compiling is now paid for by calls (`compile/MACHINE.md`, "When to
+   compile and enter", rule 7), so a program that is one call of a function larger than 3,000 stays on the machine.
 6. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**

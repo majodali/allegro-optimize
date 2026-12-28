@@ -19,6 +19,13 @@ const REPEATED = 8;
 const REPEATED_ANYWAY = 200;
 /** So many calls of a function that calls itself nowhere go by before it is compiled. */
 const AFTER = 8;
+/**
+ * Compiling is paid for by calls: a function costs the size of all it reaches, as that is compiled with it. This much
+ * may be spent to begin with, and so much more for each call the machine asked about. Compiling takes about 10
+ * microseconds for one of size, and a call on the machine two or three times that.
+ */
+const CREDIT = 3000;
+const EARNED = 2;
 
 /** What was asked of a kernel of this variant, and what came of it. */
 export interface Entered {
@@ -126,6 +133,42 @@ function mayLoop(root: Fn): boolean {
   return false;
 }
 
+/** Functions found too large to pay for, and what their size is more than. */
+const atLeast = new WeakMap<Fn, number>();
+/** The size of what a function reaches, itself included, which is all compiled with it; Infinity where it is more than `most`. */
+function sizeOf(root: Fn, most: number): number {
+  const met = new Set<object>();
+  const toRead: [V, ScopeV | undefined][] = [[root, undefined]];
+  let size = 0;
+  for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
+    const [v, scope] = next;
+    if (++size > most || (v instanceof Fn && (atLeast.get(v) ?? 0) >= most)) {
+      atLeast.set(root, most);
+      return Infinity;
+    }
+    if (v instanceof Lazy || (v instanceof Fn && scope === undefined)) {
+      if (met.has(v)) continue;
+      met.add(v);
+    }
+    const [name, from] = v instanceof NameRef ? [v.sym, v.scope] : v instanceof Sym ? [v, scope] : [undefined, undefined];
+    if (v instanceof Lazy) toRead.push(v.done ? [v.value, undefined] : [v.written, v.scope]);
+    else if (v instanceof CellV && v.filled) toRead.push([v.value as V, undefined]);
+    else if (v instanceof Expr) for (const x of [v.fn, ...v.args]) toRead.push([x, scope]);
+    else if (v instanceof Fn) toRead.push([v.body, scope]);
+    else if (v instanceof Struct) for (const [, e] of v.entries) toRead.push([e, scope]);
+    else if (name !== undefined) for (let s = from; s !== undefined; s = s.parent) {
+      const b = s.bindings.get(name);
+      if (b === undefined) continue;
+      if (!met.has(b)) {
+        met.add(b);
+        toRead.push([(b.memo ?? b.value) as V, s]);
+      }
+      break;
+    }
+  }
+  return size;
+}
+
 const count = (to: Record<string, number>, what: string): void => {
   to[what] = (to[what] ?? 0) + 1;
 };
@@ -139,10 +182,14 @@ interface Known {
   waits: number;
   /** How many it was made to wait last, for a call that came to nothing; 0 once one is answered. */
   pause: number;
+  /** The credit there must be before its size is looked at again. */
+  from: number;
 }
-/** `after`: how many calls of a function that calls itself nowhere go by before it is compiled. */
+/** `after`: how many calls of a function that calls itself nowhere go by before it is compiled. With 0 each is compiled at its first call, whatever it costs. */
 export const enteringAfter = (after: number): Entering => (k, lent) => {
   let wasted = 0;
+  /** What was spent on compiling. */
+  let spent = 0;
   const entered: Entered = { asked: 0, answered: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
   kept.set(k, entered);
   lend(k, {
@@ -162,7 +209,7 @@ export const enteringAfter = (after: number): Entering => (k, lent) => {
   const repeated = new WeakMap<readonly V[], number>();
   return (fn: Fn, written: Fn, given: readonly V[], turn: number): V | Needed | undefined => {
     let known = of.get(written);
-    if (known === undefined) of.set(written, (known = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0 }));
+    if (known === undefined) of.set(written, (known = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0 }));
     const it = known;
     if (turn === 0) entered.asked++;
     // One that is to start again is held to it too: in a deep recursion all calls are open before the first fails.
@@ -177,6 +224,17 @@ export const enteringAfter = (after: number): Entering => (k, lent) => {
     let call = code.get(fn);
     if (call === undefined) {
       if (it.compiled >= INSTANCES) return undefined;
+      // All that are compiled as one are paid for once.
+      if (after > 0 && !it.shared) {
+        const credit = CREDIT + EARNED * entered.asked - spent;
+        if (credit < it.from) return undefined;
+        const size = sizeOf(fn, credit);
+        if (size > credit) {
+          it.from = credit + credit / 4;
+          return undefined;
+        }
+        spent += size;
+      }
       const from = performance.now();
       const asOne = it.compiled < ALONE ? undefined : entry(k, fn, lent, false);
       code.set(fn, (call = asOne ?? (entry(k, fn, lent, true) as Exclude<typeof asOne, undefined>)));

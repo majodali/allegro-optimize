@@ -327,6 +327,23 @@ test("when a function is compiled, tried, and left alone for a while", async () 
   const some = await kernel(`${box}${Array.from({ length: 12 }, (_, i) => `claim(f(${i === 5 ? -1 : i}).a > 0 - 9)`).join("\n")}`);
   // At 0, 2 and 5, which is answered, and then at 6, 8 and 11.
   assert.deepEqual([some.left["its answer has an entry put off"], some.answered], [5, 1]);
+  // A large function is compiled once calls have paid for it: not for one short run, but in the midst of a long one.
+  const large = (name: string, helpers: number): string => [
+    ...Array.from({ length: helpers }, (_, i) => `${name}${i}(n) => ${Array.from({ length: 20 }, (_, j) => `n * ${i + j}`).join(" + ")}`),
+    `${name}(n, acc) => if n == 0 || acc < 0 then acc else ${name}(n - 1, (acc + ${Array.from({ length: helpers }, (_, i) => `${name}${i}(n)`).join(" + ")}) % 1000003)`, "",
+  ].join("\n");
+  const short = await kernel(`${large("f", 50)}say(f(1, 0))`);
+  assert.deepEqual([short.compiled, short.answered], [0, 0]);
+  const long = await kernel(`${large("f", 50)}say(f(400, 0))`);
+  const atOnce = await kernel(`${large("f", 50)}say(f(400, 0))`, 0);
+  assert.ok(long.answered >= 1 && long.asked > 1_000 && long.asked < 15_000, JSON.stringify(long));
+  assert.deepEqual([long.lines, atOnce.answered], [atOnce.lines, 1]);
+  // What one costs is not there for the next. Either alone is compiled at its first call.
+  const two = await kernel(`${large("f", 20)}${large("g", 20)}say(f(1, 0))\nsay(g(1, 0))`);
+  assert.deepEqual([(await kernel(`${large("g", 20)}say(g(1, 0))`)).answered, two.compiled, two.answered], [1, 1, 1]);
+  // Functions made in a body are compiled as one, and paid for as one.
+  const made = await kernel(`go(i) =>\n  add(n, acc) => if n == 0 then acc else add(n - 1, acc + ${Array.from({ length: 40 }, (_, j) => `i * ${j}`).join(" + ")})\n  say(add(3, 0))\n  if i == 0 then 0 else go(i - 1)\ngo(99)`);
+  assert.ok(made.answered >= 100, JSON.stringify(made));
   // Recursion too deep for the host's stack is entered where what is left of it fits.
   const deep = await kernel("sum(n) => if n == 0 then 0 else n + sum(n - 1)\nsay(sum(30000))");
   assert.deepEqual([deep.lines, deep.answered >= 1, deep.asked < 29_000], [["450015000"], true, true]);

@@ -53,7 +53,7 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
 
 **The policy** (`enter.ts`):
 
-1. **A function that may call itself, directly or through others, is compiled at its first call.** Entering late is bad: the outermost call
+1. **A function that may call itself, directly or through others, is compiled at its first call, where that can be paid for** (rule 7). Entering late is bad: the outermost call
    is then on the machine, and thousands of small ones cross. A parser of 16 terms entered at the ninth call took 700 ms,
    and 80 ms entered at the first. Before structures were kept it was 3.4 s.
 2. **Any other is compiled at its ninth call.** Compiling takes 0.3 to 2 ms, and about 5 ms for the first in a process, which a few calls
@@ -67,11 +67,33 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
    them comes to nothing. They are not started again.
 6. **A call starts again only while that pays:** while the steps done for nothing in it are no more than 200, and 8 times those of its last start. An endless
    stream restarted 600 times before.
+7. **Compiling is paid for by calls** (2026-12-28). A function costs the size of all it reaches, as that is compiled with it: about 8 to 12
+   microseconds for each part, whatever the program. The kernel starts with a credit of 3,000 and earns 2 for each call the machine
+   asks about, which takes 11 to 37 microseconds there. What cannot be paid for is the machine's, and is looked at again once the
+   credit is a quarter larger. So what is compiled for nothing stays in proportion to the work done.
 
 Tried and left out: a rule for functions whose answers take next to no work (about 5% on two programs, nothing on
 the others), and handing over entries that are worked out as they are, not put off (nothing that shows).
 
+**What rule 7 changed.** In `m4` twelve functions of 2,000 to 3,200 were compiled, at 15 to 50 ms each, and most of them called one to five times
+for less than 1 ms. Time evaluating, in ms, each in a process of its own, for the first run and the median of three after it:
+
+| Program | Machine | Before | Now |
+|---|---|---|---|
+| `types.alg` | 28, 15 | 438, 296 | 103, 50 |
+| `objects.alg` | 29, 17 | 354, 208 | 97, 58 |
+| `logical.alg` | 37, 19 | 267, 212 | 140, 88 |
+
+As many calls are answered as before (113, 92 and 178). The bench did not change by more than runs differ.
+
+**The first credit matters, and is a choice.** A program that is one call of a large function cannot be entered later: that call is
+then on the machine to its end, and the calls inside it mostly come to nothing. The parser is of size 999. With a first credit of 200 it took
+1,800 ms for 64 terms, and 58 ms with 1,000 or more; the machine takes 1,440 ms. On `m4` 5,000 cost little more than 3,000.
+
 **What is left:**
+
+- **A program that is one call of a function larger than 3,000** is no longer compiled at once, and may take somewhat longer than on the
+  machine, as the parser did above. Before, it was compiled. To take over a call that is already open would solve it.
 
 - A program in which compiled code can only answer small calls is somewhat slower than on the machine: up to 40% for letters in a
   new process, where the host has not settled (in the bench, which leaves out the first run, it is faster), and

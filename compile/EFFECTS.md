@@ -24,8 +24,8 @@ Measured on a cloud computer through the launcher, median of three runs after on
 - **Splitting it by hand does not help today.** The pure part then gives a structure with an entry nothing has read,
   which goes to the machine (`MACHINE.md`, rule 3; item 1 of what `CLAUDE.md` proposes).
 - **`m4` gains nothing from effects.** Of the 1.5 s `types.alg` takes, the machine evaluates for 15 ms; for `logical.alg` it is 14 ms of
-  2.6 s. The rest is reading the program and making modules. Compiled code makes that part slower: 216 and 147 ms, mostly
-  compiling. That is a matter of when to compile, not of effects.
+  2.6 s. The rest is reading the program and making modules. Compiled code made that part slower: 216 and 147 ms, mostly
+  compiling. Since 2026-12-28 it compiles less there (`MACHINE.md`, "When to compile and enter", rule 7).
 
 ## The proposal: give back what is left
 
@@ -97,7 +97,7 @@ Each with random programs that write, compared line by line with both kernels, a
 1. **Is giving back what is left the right way**, with no effect ever performed in compiled code? Proposed: yes.
 2. **Is it worth doing now?** It helps programs with long pure stretches in a function that also writes, and neither `m4` nor the corpus gains: the machine
    evaluates the 145 corpus programs outside `m4` for 128 ms together, and none for more than 6.3 ms.
-   Proposed: only if you expect such programs. Otherwise first stop compiling where it does not pay, which costs `m4` 130 to 200 ms a program.
+   Proposed: only if you expect such programs. Compiling less where it does not pay came first, and is done.
 3. **May a program that does not end write fewer lines than on the machine**, where the endless part is pure and comes after the line? Proposed: no,
    hence rule 3. Allowing it would make some loops faster.
 4. **Are effect-dense loops**, a line at each turn, fine at the machine's speed? Proposed: yes.
