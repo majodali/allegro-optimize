@@ -43,7 +43,7 @@ machine, `next/kernel/machine.ts` and its parts.
    - **Values that carry fields (done):** for fields no primitive hands on, as the standard language's two are. `m4` now has 446 of 838 calls answered by compiled code. In all the other 392 an argument holds a function that is read, so functions as arguments come next.
    - **Functions handed over (done):** a function given as an argument or in a structure is compiled when first called, on one runtime shared by all code compiled for the kernel, and goes back as itself. `m4`: all 838 calls answered by compiled code. Not yet: a primitive handed over, and a function made in compiled code given back.
    - **The machine calls compiled code (done; design in `compile/MACHINE.md`):** the hand-over is built, as a kernel variant of its own, counts claims as the machine does, and keeps to a step budget. When to enter follows a measured policy.
-5. **Wasm decision:** profile the result; add Wasm only for functions where integer or byte work dominates. Prepared 2026-12-29, not decided: `survey/WASM.md` proposes not now, and a faster hash first.
+5. **Wasm decision:** profile the result; add Wasm only for functions where integer or byte work dominates. Decided 2026-12-29: not now. The programs aimed at spend no step in such functions (`survey/WASM.md`). The kernel's hash was made faster instead.
 
 ## To discuss later: lazy arguments, effects and cells
 - **Lazy arguments:** pass a memoized thunk where eager evaluation is not safe.

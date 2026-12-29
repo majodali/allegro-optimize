@@ -12,6 +12,9 @@ from the same commit, and list it here. Note here any copied file we change. Unt
   never hands a call over.
 - `next/kernel/machine-state.ts`, `machine-tasks.ts`, `machine-evaluation.ts` and `machine-observer.ts`: where a call is handed over, and the
   counts of open attempts, of what happened, and of steps for nothing.
+- `next/kernel/hash.ts` (2026-12-29): the same SHA-256, about six times as fast. It keeps to signed 32-bit integers, and takes no array apart in its loops.
+- `next/kernel/core.ts`: `moduleDigest` keeps the digest of a module's function (2026-12-29). The key of each claim decided in a module holds it, and it was worked out from all of the module each time. Not kept where
+  the module holds a cell or a value put off. Both this and the last are proposals for Allegro (`survey/WASM.md`), whose own kernel tests all pass with them.
 - `next/kernel/core.ts`: `decidedElsewhere` counts the claims compiled code decides.
 - `next/kernel/core.ts` and `values.ts`: the rule each metadata field is registered with is kept in `RULES`, for the compiler to
   read. The kernel itself does not use it.

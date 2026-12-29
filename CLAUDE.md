@@ -34,6 +34,7 @@ Node 22, after `npm ci`.
   variant. What proves good goes to Allegro as proposals; nothing is merged back directly.
 - Effects are performed by the machine for now. Whether compiled code should run them itself is to be looked at again later. No line may be lost
   that the machine writes, and loops that write at each turn may run at about the machine's speed (2026-12-28).
+- No Wasm now (2026-12-29): the parser, typed programs and `m4` spend no step in functions it suits (`survey/WASM.md`). The kernel's SHA-256 was made faster instead.
 - When to compile and enter a function was to be measured, with the first call for a start. It since was
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
@@ -42,7 +43,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 187 of 187 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 190 of 190 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -62,8 +63,7 @@ works it out again, whether compiled code or the machine asks (same file, "Who w
 
 **Proposed next, not yet agreed:**
 
-1. The Wasm decision (step 5 of the plan) is prepared: `survey/WASM.md` proposes no Wasm now. The parser, typed programs and `m4` spend no step in functions it suits.
-2. In its place, a faster SHA-256 in `next/kernel/hash.ts`, and digests kept: hashing is a fifth to two fifths of a whole program's time.
+Nothing at present. All steps of `PLAN.md` are done or decided.
 
 **Open:**
 

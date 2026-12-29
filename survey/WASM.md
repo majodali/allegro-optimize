@@ -1,7 +1,7 @@
 # Wasm: is it worth adding?
 
 For step 5 of `PLAN.md`: "profile the result; add Wasm only for functions where integer or byte work dominates". Measured 2026-12-29 at `d32d6ae`, Node 22, one cloud
-computer. **Not decided yet.** What follows proposes: not now.
+computer. **Decided the same day: no Wasm now, and the hash made faster instead** (section 4). Sections 1 to 3 are from before that.
 
 ## 1. How much faster it is
 
@@ -65,7 +65,23 @@ it was tried in Wasm too (1.7 KB, made from C), in JavaScript that keeps to 32-b
 
 And most of it is done again: of the 2,503 texts hashed for the typed programs 212 differ, and of the parser's 1,457, 461. The machine alone hashes too, so Allegro itself would gain the same milliseconds.
 
-## Proposed
+## 4. The hash, since
+
+Written in JavaScript that keeps to 32-bit integers, and with the digest of a module kept (`UPSTREAM.md`): each claim decided in a module is known by that digest, and
+went through the whole module again. Medians of runs in one process, two of each:
+
+| Whole program, with compiled code | Before | Now | Before, with Node's own hash |
+|---|---|---|---|
+| parser, 64 terms | 49 to 51 ms | 39 to 40 ms | 36 to 38 ms |
+| typed halving, 8,192 | 53 to 54 ms | 24 to 26 ms | 28 to 31 ms |
+| typed squares, 2,048 | 50 to 56 ms | 29 ms | 32 to 36 ms |
+| typed letters, 2,048 | 68 to 76 ms | 48 ms | 50 to 52 ms |
+| loop, 100,000 turns | 4.9 ms | 3.5 to 3.7 ms | 3.3 to 3.8 ms |
+| four short lines | 5.4 to 5.5 ms | 2.3 to 2.4 ms | 2.0 to 3.1 ms |
+
+1 MiB takes 5.5 ms, and took 33. The first run in a process gains about as many milliseconds, but for the parser's, where two runs differ by more than that.
+
+## What was proposed
 
 1. **No Wasm in the compiler now.** It would be a third form of the code, beside plain JavaScript and generators, with its own hand-over, claims and tests, for programs that are not the goal.
 2. **Instead, make the hash faster in JavaScript**, and see whether a digest can be kept and not worked out again. The first is about 15 lines in one copied file, and a proposal for Allegro.
