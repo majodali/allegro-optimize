@@ -14,6 +14,9 @@ export const MANY = 16;
 /** So many calls may wait for others in code for deep recursion: more than the machine has room for. After that the call is the machine's. */
 export const DEEPEST = 2_000_000;
 
+/** How many calls may be made to work one value out early: many where that has paid, and few where it has not. */
+const [MANY_CALLS, FEW] = [256, 16];
+
 const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
 const FUEL = HOST.fuel;
@@ -291,11 +294,33 @@ function itemSeen(o, at) { return o instanceof List && (typeof at === "number" |
 function sameSeen(a, b) { return typeof a !== "object" && typeof a === typeof b && a !== undefined ? a === b : undefined; }
 function allSeen(make, ...all) { return all.includes(undefined) ? undefined : make(...all); }
 function nothing() { return undefined; }
-function nowOf(f, arity) { return f instanceof Code && f.arity === arity && f.now !== undefined ? first(f.now) : nothing; }
-// One may call others, or itself. So many are called for one value, and then it is not at hand.
-const CALLS = { n: 0 };
-function first(f) { CALLS.n = 16; return f === undefined ? nothing : f; }
-function next(f) { return f === undefined || --CALLS.n < 0 ? nothing : f; }
+// What is not a number is left to toFloat, which refuses all such patterns but one.
+function floatOnly(x) {
+  if (x instanceof Float) return x;
+  const y = floatIn(x);
+  return y === undefined || y !== y ? undefined : new Float(y);
+}
+function boolOnly(x) { return typeof x === "boolean" ? x : undefined; }
+function textOnly(x) { return typeof x === "string" ? x : undefined; }
+function nowOf(f, arity, at) { return f instanceof Code && f.arity === arity && f.now !== undefined ? first(f.now, at) : nothing; }
+// One may call others, or itself. So many (\`most\`) are called for one value, and then it is not at hand. That is many as long as
+// it pays at that place in the code: there the calls of a value that was found are gained, and where the limit is met it is lost.
+// One is gained each time, so that many are tried again now and then. \`n\`: how many are left.
+class Place { constructor() { this.gained = ${FEW * MANY_CALLS}; } }
+const CALLS = { n: 0, most: 0, at: new Place() };
+function first(f, at) {
+  if (CALLS.n >= 0) CALLS.at.gained += CALLS.most - CALLS.n;
+  at.gained = Math.min(at.gained + 1, ${FEW * MANY_CALLS});
+  CALLS.at = at;
+  CALLS.n = CALLS.most = at.gained >= ${MANY_CALLS} ? ${MANY_CALLS} : ${FEW};
+  return f === undefined ? nothing : f;
+}
+function next(f) {
+  if (f === undefined) return nothing;
+  if (--CALLS.n >= 0) return f;
+  if (CALLS.n === -1 && CALLS.most === ${MANY_CALLS}) CALLS.at.gained -= ${MANY_CALLS};
+  return nothing;
+}
 function nextOf(f, arity) { return f instanceof Code && f.arity === arity ? next(f.now) : nothing; }
 function joinSeen(a, b) { return typeof a === "string" && typeof b === "string" && a.length + b.length <= 1024 ? a + b : undefined; }
 // Nothing tells the kind of 64 bits handed over. Here they are read as a float, as the primitive reads them. Which
@@ -320,6 +345,7 @@ function toInt(x) {
   put(x);
   return C(Number(word.getBigInt64(0)));
 }
+function intOnly(x) { return typeof x === "number" ? x : undefined; }
 function intSeen(a, b, f) {
   if (typeof a !== "number" || typeof b !== "number") return undefined;
   const t = f(a, b);
@@ -341,6 +367,7 @@ function toInt(x) {
   put(x);
   return word.getBigInt64(0);
 }
+function intOnly(x) { return typeof x === "bigint" ? x : undefined; }
 function intSeen(a, b, f) {
   if (typeof a !== "bigint" || typeof b !== "bigint") return undefined;
   const t = f(a, b);

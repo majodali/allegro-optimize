@@ -43,7 +43,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 195 of 195 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 198 of 198 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -68,7 +68,6 @@ Nothing at present. All steps of `PLAN.md` are done or decided. What Allegro may
 **Open:**
 
 - A loop whose first state is what a call gives still piles up its sums: about 0.8 of the machine's time (`compile/EFFECTS.md`, the table of loops with a structure as their state).
-- A function made by a call, and handed over as written, as `fold(add(k), n, 0)`, still piles up, and so does a fold inside a fold: 0.12 to 0.16 of the machine's time, where others take 0.03. The first took 0.03 to 0.05 before code for deep recursion (`compile/README.md`, "Deep recursion").
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
 - A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
 - Programs with fields have no timing. Figures from two computers do not compare.

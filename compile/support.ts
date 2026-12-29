@@ -11,7 +11,7 @@ import { shipped } from "../next/prims/index.js";
 import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
 import { createCompiling, enteredBy } from "./enter.js";
-import { compile, startDeep, type Compiled } from "./index.js";
+import { compile, deepened, startDeep, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
 
@@ -226,7 +226,7 @@ export async function ran(text: string, variant: Variant, budget?: number) {
     target: { capabilities: [output], primitives: shipped },
   });
   const { steps, ...how } = end as typeof end & { steps?: number };
-  return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), claims: rest.result!.claims };
+  return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), claims: rest.result!.claims };
 }
 /** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. `spare`: how many steps more it may take, for an argument asked for before the machine reads it. */
 export async function same(text: string, spare = 0) {
@@ -241,6 +241,6 @@ export async function same(text: string, spare = 0) {
   const deep = await ran(text, "deep", alone.steps + spare);
   assert.deepEqual(deep.did, alone.did, "for deep recursion");
   assert.deepEqual(claimsDiffer(alone.claims, deep.claims), [], "for deep recursion");
-  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
+  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps, deepened: calling.deepened };
 }
 export const program = (text: string): string => `capability output\n${text}\n`;

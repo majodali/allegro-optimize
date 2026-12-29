@@ -9,6 +9,44 @@ const DEFS = "say(n) => output.write(int.text(n))\nid(x) => if x > 0 then x else
 const TOO_DEEP = "the host's stack ran out";
 const T = 6000;
 
+test("a function handed over is compiled once, though calls of it stand in each other when it is first called", async () => {
+  for (const n of [20, 300]) {
+    const r = await same(program(`${DEFS}fr(f, n, z) => if n == 0 then z else f(n, fr(f, n - 1, z))\nsay(fr((a, b) => (a + b) % 1009, ${n}, 0))`), 3);
+    assert.deepEqual(Object.keys(r.left), ["an argument it needs may perform an effect or wait"]);
+  }
+});
+
+test("early work that is wasted soon ends, and is not held against another place where it pays", async () => {
+  // Each turn hands on a call that takes long and that nothing needs. Then a fold inside a fold, which needs many calls for one value.
+  const text = `long(n) => if n == 0 then 0 else long(n - 1)\nwaste(i, s) => if i == 0 then s else waste(i - 1, {n: s.n + 1, m: long(100000)})\ngo(k) => fold((a, i) => fold((b, j) => b + j * k + i, 40, a) % 1009, 3000, 0)\nsay(waste(3000, {n: 0, m: 0}).n)\nsay(go(3))`;
+  const r = await same(program(DEFS + text), 3);
+  assert.equal(r.end.kind, "completed");
+  assert.equal(r.deepened, 0);
+});
+
+test("a function is made early only of what is at hand and of the kind it is read as", async () => {
+  for (const [what, text, end = "completed"] of [
+    // The machine refuses where the function is called, and not where it is made.
+    ["a text for a number, not called", "add(k) => (a, i) => a + i * k\ngo(k) => fold(add(k), 0, 7)\nsay(go(\"abc\"))"],
+    ["a text for a number", "add(k) => (a, i) => a + i * k\ngo(k) => fold(add(k), 5, 7)\nsay(go(\"abc\"))", "refuted"],
+    ["a number for a truth", "add(k) => (a, i) => if k then a else a + i\ngo(k) => fold(add(k), 5, 7)\nsay(go(3))", "refuted"],
+    ["a refused one that is not read", "add(k) => (a, i) => a + i\ngo(k) => fold(add(1 / k), 5, 7)\nsay(go(0))"],
+    ["a refused one that is read now and then", "add(k) => (a, i) => if i > 9 then k else a + i\ngo(k) => fold(add(1 / k), 9, 7)\nsay(go(0))"],
+    // Made early, held in what is given back, and called by the machine.
+    ["given back", "add(k, m) =>\n  z = m + 1\n  (a) => a * k + z\ngo(k) => fold((s, i) => {n: s.f(s.n) % 1009, f: add(i, s.n)}, 50, {n: k, f: id})\nr = go(3)\nsay(r.n)\nsay(r.f(5))\nh = r.f\nsay(h(6))"],
+    ["given back, with a float and a structure", "add(k, r) => (a) => float.add(float.mul(a, k), r.x)\ngo(k) => fold((s, i) => {f: add(k, {x: 0.25})}, 5, {f: id})\nr = go(1.5)\noutput.write(float.text(r.f(2.0)))"],
+    // Called for its value, and not early.
+    ["called, with a float", "add(k) => (a) => float.add(a, k)\nloop(i, f, a) => if i == 0 then a else if float.gt(f(a), 20.0) then loop(i - 1, add(0.25), 1.0) else loop(i - 1, add(float.mul(a, 0.5)), f(a))\ngo(k) => loop(50, add(k), k)\noutput.write(float.text(go(1.5)))"],
+    ["called, with a number that carries a field", "nothing(on) => []\ntag = register(`type, nothing)\nadd(k) => (a) => a + k\nloop(i, f, a) => if i == 0 then a else if f(a) > 200 then loop(i - 1, add(tag(i, 2)), 1) else loop(i - 1, add(tag(a % 7, i)), f(a))\ngo(k) => loop(50, add(tag(k, 1)), k)\nsay(go(3))"],
+    ["called, with a number read as a text", "add(k) => (a) => (a ++ k) ++ \"x\"\nloop(i, f, a) => if i == 0 then a else if text.starts(f(a), 0, \"q\") then a else loop(i - 1, add(1), f(a))\nsay(bits.length(loop(5, add(\"b\"), \"a\")))"],
+    ["called, with a text", "add(k) => (a) => (a ++ k) ++ \"x\"\nloop(i, f, a) => if i == 0 then a else if text.starts(f(a), 0, \"abc\") then loop(i - 1, add(\"c\"), \"ab\") else loop(i - 1, add(a), f(a))\noutput.write(loop(5, add(\"b\"), \"a\"))"],
+  ] as [string, string, string?][]) {
+    const r = await same(program(DEFS + text), 6);
+    assert.equal(r.end.kind, end, what);
+    if (what.startsWith("given back")) assert.deepEqual(Object.keys(r.left), ["an argument it needs may perform an effect or wait"], what);
+  }
+});
+
 test("what a function made in compiled code gives does not pile up in a fold", async () => {
   for (const [what, text, lines] of [
     ["reads a parameter", `go(k) => fold((a, i) => a + i * k, ${T}, 0)\nsay(go(3))`, "54009000"],
@@ -24,12 +62,22 @@ test("what a function made in compiled code gives does not pile up in a fold", a
     ["is made by another", `add(k) => (a, i) => a + i * k\ngo(k) => fold(add(k), ${T}, 0)\nsay(go(3))`, "54009000"],
     ["calls a function", `go(k) => fold((a, i) => id(a - k) + i % 3, ${T}, 0)\nsay(go(3))`],
     ["calls one that calls itself a little", `go(k) => fold((a, i) => up(a % 7) + k, ${T}, 0)\nsay(go(3))`],
+    ["is made by one with a name", `add(k) =>\n  z = k * 2 + 1\n  (a, i) => a + i * z\ngo(k) => fold(add(k), ${T}, 0)\nsay(go(3))`],
+    ["is made by one made by another", `add(k) => (m) => (a, i) => (a + i * k) % m\ngo(k) => fold(add(k)(1009), ${T}, 0)\nsay(go(3))`],
+    ["is made in a branch", `add(k) => if k > 5 then (a, i) => a + i else (a, i) => a + i * k\ngo(k) => fold(add(k), ${T}, 0)\nsay(go(3))`, "54009000"],
+    ["is made with a float", `add(k) => (a, i) => float.add(a, k)\ngo(k) => fold(add(k), ${T}, 0.0)\noutput.write(float.text(go(0.5)))`, "3000"],
+    ["makes a float of an integer", `add(k) => (a, i) => float.add(a, int.float(i * k))\ngo(k) => fold(add(k), ${T}, 0.5)\noutput.write(float.text(go(3)))`, "54009000.5"],
+    ["is made with a truth and a text", `add(up, t) => (a, i) => if up == (t == "abc") then a + 3 else a\ngo(k) => fold(add(k > 2, "abc"), ${T}, 0)\nsay(go(3))`, "18000"],
+    ["is two put together", `go(k) => fold((a, i) => comp((x) => x % 1009, (x) => x * k + 1)(a), ${T}, 1)\nsay(go(3))`],
+    ["folds a little itself", `go(k) => fold((a, i) => fold((b, j) => b + j * k + i, 3, a) % 1009, ${T}, 0)\nsay(go(3))`],
+    ["folds more itself", `go(k) => fold((a, i) => fold((b, j) => b + j * k + i, 40, a) % 1009, ${T}, 0)\nsay(go(3))`],
   ] as [string, string, string?][]) {
     const r = await same(program(DEFS + text), 3);
     assert.equal(r.end.kind, "completed", what);
     if (lines !== undefined) assert.equal(r.lines.join(), lines, what);
     // One that did pile up for once is worked out again as code for deep recursion.
     assert.ok(r.left[TOO_DEEP] === undefined && r.share < 0.3, `${what}: ${r.share} ${JSON.stringify(r.left)}`);
+    assert.equal(r.deepened, 0, `${what}: it did not fit on the host's stack`);
   }
 });
 
@@ -80,12 +128,19 @@ function folding(below: (n: number) => number): string {
   const int = (deep: number, own: readonly string[], fns: readonly string[]): string => {
     if (deep <= 0 || below(5) === 0) return below(5) === 0 ? pick(["0", "1", "7"]) : pick(own);
     const e = (): string => int(deep - 1, own, fns);
-    const how = below(15);
+    const how = below(20);
+    if (how === 15) return `${made(deep - 1, own, fns)}(${e()})`;
+    if (how === 16) return `fold((b, j) => (b + ${int(deep - 1, [...own, "b", "j"], fns)}) % 1009, ${below(4) === 0 ? 40 : below(6)}, ${e()})`;
     if (how === 0) return `(${e()} / ${below(4) === 0 ? e() : "3"})`;
     if (how < 4) return `${pick(["id", "up", "pos", "down"])}(${e()} % 40)`;
     if (how < 6) return `(if ${e()} > ${e()} then ${e()} else ${e()})`;
     if (how < 9) return `${pick(["call", "call", "pair"])}(${pick(fns)}, ${e()})`.replace(/^pair\((.*)$/, "pair($1.n");
     return `((${e()} ${pick(["+", "-", "*"])} ${e()}) % 1009)`;
+  };
+  /** A call that makes a function. */
+  const made = (deep: number, own: readonly string[], fns: readonly string[]): string => {
+    const e = (): string => int(deep, own, fns);
+    return pick([() => `mk1(${e()}, ${e()})`, () => `mk2(${e()})`, () => `mk3(${pick(fns)}, ${e()})`, () => `mk4(${e()})(${e()})`])();
   };
   const lines: string[] = [];
   const own = ["k", "m", "r.a", "r.l[1]"];
@@ -94,6 +149,7 @@ function folding(below: (n: number) => number): string {
     if (below(2) === 0) (lines.push(`  v${i} = ${int(2, own, fns)}`), own.push(`v${i}`));
     else (lines.push(`  h${i}(y) => ${int(2, [...own, "y"], fns)}`), fns.push(`h${i}`));
   }
+  if (below(2) === 0) fns.push(made(1, own, fns));
   if (below(2) === 0) fns.push(`comp(${pick(fns)}, ${pick(fns)})`);
   const turns = 1 + below(60);
   const step = below(3) === 0
@@ -101,7 +157,8 @@ function folding(below: (n: number) => number): string {
     : below(2) === 0 ? `fold((a, i) => ${int(3, [...own, "a", "i"], fns)}, ${turns}, ${int(1, own, fns)})`
       : `loop(${turns}, ${pick(fns)}, ${int(1, own, fns)}, k)`;
   const loop = `loop(i, f, a, k) => if i == 0 then a else loop(i - 1, ${below(2) === 0 ? "f" : `(x) => ${int(2, ["x", "i", "k", "a"], ["f", "id"])}`}, call(f, a % 1009), k)`;
-  return `${DEFS}pair(f, x) => {n: f(x), m: x}\n${loop}\ngo(k, m, f, r) =>\n${[...lines, `  ${step}`].join("\n")}\nq = {a: ${below(9)}, l: [2, ${below(9)}], f: (x) => x + ${below(9)}}\nsay(go(${below(9)}, ${below(99)}, up, q))\nsay(go(${below(9)}, 5, q.f, {a: go(1, 2, id, q), l: [1, 3], f: id}))`;
+  const makers = "mk1(k, m) => (x) => (x * k + m) % 1009\nmk2(k) =>\n  z = k * 2 + 1\n  if k > 9 then (x) => (x + z) % 1009 else (x) => x / k\nmk3(f, n) => (x) => f(x % 30) + n\nmk4(k) => (m) => (x) => if x > m then x - k else x\n";
+  return `${DEFS}${makers}pair(f, x) => {n: f(x), m: x}\n${loop}\ngo(k, m, f, r) =>\n${[...lines, `  ${step}`].join("\n")}\nq = {a: ${below(9)}, l: [2, ${below(9)}], f: (x) => x + ${below(9)}}\nsay(go(${below(9)}, ${below(99)}, up, q))\nsay(go(${below(9)}, 5, q.f, {a: go(1, 2, id, q), l: [1, 3], f: id}))`;
 }
 const RANDOM = Number(process.env.FOLD ?? 40);
 const SEED = Number(process.env.SEED ?? 20270101);

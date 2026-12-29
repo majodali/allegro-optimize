@@ -88,10 +88,6 @@ It is slower than plain code, by about 15 times where calls do nothing else, and
 | typed squares, 4,096 | 464 to 597 ms | 384 ms | 84 ms |
 | typed letters, 16,384 | 1,112 to 1,271 ms | 1,186 ms | 434 ms |
 
-It is not always the quickest way. In `fold(add(k), n, 0)` what `add(k)` gives is not at hand, so calls of it pile up. Before, the machine made one call, which worked it out, and
-plain code did the rest: 0.03 to 0.05 of the machine's time. Now all of it runs as code for deep recursion: 0.12 to 0.16. To leave the first such call to the machine would do the same to
-recursion that gives back structures, which then takes as long as on the machine.
-
 A list given back with its tail put off, and then gone through by another function, as in `len(mk(20000))`, is worked out by compiled code too: `EFFECTS.md`, "Values still put off".
 
 ## Left to the machine
@@ -129,7 +125,8 @@ being changed. Each function is compiled once for code that meets fields and onc
   are at hand, and otherwise the call is put off as before. What the machine hands over counts as at hand where it is worked
   out and is bits, a symbol or a function without fields.
 - **So does a function made in compiled code** (2026-12-29): what it reads of the functions around it is looked at when it is called (`near` in `emit-js.ts`). `now` may make a structure, where all its entries are at hand, and
-  call others, or itself: of a conditional only the branch taken is worked out, and after 16 calls for one value it is not at hand. Such steps are not counted. A call that always takes longer costs some 0.4 µs more at each turn.
+  call others, or itself: of a conditional only the branch taken is worked out, and after 256 calls for one value it is not at hand. That is 16 where it does not pay: at each place in the code the calls of values that were
+  found are gained, and where 256 did not do they are lost. One is gained for each value asked for, so 256 are tried again now and then (`first` and `next` in `runtime-js.ts`). Such steps are not counted.
   A call of a known function that is put off is worked out early in the same way, so entries of a loop's state as `{n: id(s.n + 1)}` no longer pile up.
 
   | Whole programs, 20,000 turns, compiled against the machine | Before | Now |
@@ -138,9 +135,11 @@ being changed. Each function is compiled once for code that meets fields and onc
   | a name of its block, an entry, a list | 1.05 to 1.23 | 0.02 to 0.04 |
   | makes a structure | 0.81 | 0.02 to 0.03 |
   | calls another function, or two put together, `f(g(x))` | 0.66 to 0.67 | 0.02 to 0.04 |
-  | folds itself, three turns each time | 0.36 | 0.36 to 0.44 |
+  | folds itself, 1 to 100 turns each time | 0.36 | 0.02 to 0.04 |
+  | is made by a call and handed over as written, `fold(add(k), ..)`, or two put together | 0.03 to 0.05 | 0.03 to 0.04 |
 
-  Since code for deep recursion (below) the last takes 0.15, and a function made by a call that is handed over as it is written, as `fold(add(k), ..)` or two put together, takes 0.12 to 0.16 and not 0.03 to 0.05.
+  For the last two it needs that a function is made early too (`madeEarly` in `emit-js.ts`): where all it reads is at hand, and of the kind it is read as. With code for deep recursion (below) but
+  without that they took 0.11 to 0.17.
 
   3,000 functions made and handed over take 5 ms, and took 80 to 105.
 
@@ -272,6 +271,11 @@ was found to do. The other four are about claims and what they rest on, where a 
 twice or not at all, or not naming all it rests on. Some 1,400 random programs with other seeds agreed after that, 120 of them programs that write.
 
 Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added for it. The other three only cost time. 320 random folds agreed, and 400 programs of the three random tests above.
+
+Functions made early, and more calls for one value (2026-12-29): of 22 faults, 13 are caught, three of them by tests added for it. Six of the others only cost time. One changed nothing, and what it was in is gone. One is a
+safeguard, about patterns that are not a number, and one compiles code for deep recursion twice. 480 random folds with other seeds agreed, and 360 programs of the three random tests above. A function handed over was compiled several times when its first calls stood in each other, up to the point where it was refused
+for that: now it is compiled once.
+
 Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel took
 a number of steps that doubled at each turn to look over what is written after a refutation, or after a claim that waits. The machine here is mended (`UPSTREAM.md`; `look-ahead.test.ts`), and the reference kernel is not. (Until 2026-12-29 this said that a refuted value is
 worked out again by each that reads it. That was wrong: `proposals/README.md`, 1.) The random tests still leave out a refuted program that spends its budget.

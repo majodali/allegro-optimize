@@ -135,6 +135,8 @@ interface World {
   lent?: Lent;
   /** True where every call is to run as code for deep recursion from the start (`startDeep`). */
   deep?: boolean;
+  /** How often a call ran again as code for deep recursion. */
+  deepened?: number;
   readonly instances: WeakMap<Fn, number>;
   /** What the call now answered worked out of what was given back put off before. It is this call's until that is told, and then goes with what it is the value of. */
   readonly working: Map<PutOff, unknown>;
@@ -264,13 +266,17 @@ function handedOver(f: Fn | Prim | KernelPrim, made: Made): CodeValue {
   if (at === undefined) by.set(fn, (at = {}));
   let c = at[mode];
   if (c === undefined) {
+    // Whoever calls it may have looked it up before a call among its arguments had it compiled. It is compiled once.
+    let [plain, deep]: [CodeValue["code"] | undefined, CodeValue["deep"]] = [undefined, undefined];
     const compiled = (): CodeValue => {
+      if (plain !== undefined) return it;
       const { code, now } = compiledFor(fn, made, it);
+      plain = code;
       return Object.assign(it, { code, now });
     };
     const it: CodeValue = (c = at[mode] = new made.Code((...args: unknown[]): unknown => compiled().code(...args), fn.params.length));
     it.now = (...args) => compiled().now?.(...args);
-    it.deep = (...args) => (it.deep = deepOf(compiledFor(fn, made, it, true), made))(...args);
+    it.deep = (...args) => (it.deep = deep ??= deepOf(compiledFor(fn, made, it, true), made))(...args);
     it.from = f;
   }
   return c;
@@ -847,6 +853,7 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
       else if (e instanceof RangeError) {
         if (deep) return { why: TOO_DEEP };
         deep = true;
+        w.deepened = (w.deepened ?? 0) + 1;
       }
       else throw e;
     } finally {
@@ -899,6 +906,8 @@ function told(w: World, lent: Lent, made: Made): boolean {
   return true;
 }
 
+/** How often a call did not fit on the host's stack, and ran again as code for deep recursion. */
+export const deepened = (k: Kernel): number => worldOf(k).deepened ?? 0;
 /** For tests: compiled code of this kernel is not tried on the host's stack first. */
 export const startDeep = (k: Kernel): void => {
   worldOf(k).deep = true;

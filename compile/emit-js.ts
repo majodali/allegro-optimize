@@ -99,8 +99,13 @@ class Shared {
   readonly earlyOf = new Map<Func, () => string | undefined>();
   readonly used = new Set<number>();
   readonly lefts: Left[] = [];
+  /** How many places a value is worked out early at by calls (`first` in runtime-js.ts). */
+  private places = 0;
   /** `deep`: the functions that are generators, in code for deep recursion. */
   constructor(readonly symbols: Symbols, readonly claims: Symbols, readonly deep?: ReadonlySet<Func>) {}
+  place(): string {
+    return `at_${this.places++}`;
+  }
   left(l: Left): number {
     return this.lefts.push(l) - 1;
   }
@@ -117,6 +122,7 @@ class Shared {
   }
   text(): string {
     return [
+      ...Array.from({ length: this.places }, (_, i) => `const at_${i} = new Place();`),
       ...[...this.used].map((i) => `const k${i} = constants[${i}];`),
       ...[...this.shapes].map(([name, ids]) => [
         `class ${name} extends Structure { constructor(${ids.map((i) => `a${i}`).join(", ")}) { super(); ${ids.map((i) => `this.$${i} = a${i};`).join(" ")} } }`,
@@ -173,6 +179,8 @@ function entered(f: Func, deep?: ReadonlySet<Func>): { readonly own: readonly st
 }
 
 type Held = ReadonlySet<Binding>;
+/** How much more code may be written to work something out early. `given`: for `now`, where the parameters are what it is given. `near`: for what a function made here reads, in which no function is made. */
+interface Room { left: number; readonly given?: boolean; readonly near?: boolean }
 const NONE: Held = new Set();
 /** Where a value goes: it is the function's, or it is put in a variable. */
 type Sink = "return" | Binding;
@@ -319,7 +327,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   };
 
   /** Code that gives a value of kind "any" where it is at hand, and undefined where it is not. It evaluates nothing that may run long or refuse. */
-  const ready = (n: Node, held: Held, room: { left: number; /** For `now`: the parameters are what it is given. */ readonly given?: boolean; /** For what a function made here reads: no function is made in it. */ readonly near?: boolean }): string | undefined => {
+  const ready = (n: Node, held: Held, room: Room): string | undefined => {
     if (--room.left < 0) return undefined;
     /** The values of these, without the fields they carry. */
     const parts = (of: readonly Node[]): string[] | undefined => {
@@ -330,8 +338,10 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       return all.every((x) => x !== undefined) ? (all as string[]) : undefined;
     };
     switch (n.op) {
-      // What one reads of this function has other names where a call is worked out early.
-      case "function": return n.args.length === 0 || !(room.given || room.near) ? expr(n, "any", held) : undefined;
+      case "function": {
+        if (n.args.length === 0 || !(room.given || room.near)) return expr(n, "any", held);
+        return room.near ? undefined : madeEarly(n, held, room);
+      }
       case "word": case "text": case "truth": case "symbol": return expr(n, "any", held);
       case "constant": return `c${n.func.id}`;
       case "param":
@@ -373,11 +383,11 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       }
       case "apply": {
         const to = parts([n.args[0]]);
-        return to && `${room.given ? "nextOf" : "nowOf"}(${to[0]}, ${n.args.length - 1})(${n.args.slice(1).map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
+        return to && `${room.given ? "nextOf" : "nowOf"}(${to[0]}, ${n.args.length - 1}${room.given ? "" : `, ${shared.place()}`})(${n.args.slice(1).map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
       }
       case "call": {
         shared.early.add(n.callee);
-        return `${room.given ? "next" : "first"}(n${n.callee.id})(${n.args.map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
+        return `${room.given ? "next" : "first"}(n${n.callee.id}${room.given ? "" : `, ${shared.place()}`})(${n.args.map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
       }
       case "same": {
         const all = parts(n.args);
@@ -387,6 +397,10 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         if (n.name === "join") {
           const all = parts(n.args);
           return all && `joinSeen(${all.join(", ")})`;
+        }
+        if (n.name === "int.float" || n.name === "int.neg") {
+          const all = parts(n.args);
+          return all && `intSeen(${mode === "numbers" ? "0" : "0n"}, ${all[0]}, (a, b) => ${n.name === "int.neg" ? "a - b" : `new Float(Number(b))`})`;
         }
         const [of, op] = n.name.split(".");
         if (!/^(add|sub|mul|div|mod|lt|gt|le|ge)$/.test(op ?? "")) return undefined;
@@ -399,6 +413,19 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       }
       default: return undefined;
     }
+  };
+
+  /** A function made where a call of this one is worked out early: only where all it reads is at hand, and of the kind it is read as. */
+  const madeEarly = (n: Extract<Node, { op: "function" }>, held: Held, room: Room): string | undefined => {
+    const left = f.leftOf?.(n);
+    const [captured, reads] = [n.args, left?.reads ?? []].map((of) => of.map((a) => ready(a, held, room)));
+    if ([...captured, ...reads].includes(undefined)) return undefined;
+    const kinds = n.func.params.slice(n.func.arity);
+    const [xs, ys] = [captured.map((_, i) => `x${i}`), reads.map((_, i) => `y${i}`)];
+    const itself = f.leftOf === undefined ? undefined : left === undefined ? "undefined" : `new Leave(lefts[${shared.left(left.left)}], [${ys.join(", ")}])`;
+    const made = codeOf(n.func, xs.map((x, i) => (kinds[i] === "float" ? `${x}.x` : x)), undefined, itself, xs, shared.deep);
+    const all = captured.map((x, i) => (kinds[i] === "any" ? x : `${kinds[i]}Only(${n.func.carries.has(n.func.arity + i) ? `U(${x})` : x})`));
+    return `allSeen((${[...xs, ...ys].join(", ")}) => ${made}, ${[...all, ...reads].join(", ")})`;
   };
 
   /** The name of the function that evaluates a binding where it is first needed. */
