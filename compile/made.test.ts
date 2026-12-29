@@ -124,7 +124,8 @@ for (const part of [0, 1]) test(`programs that make functions and hand them on, 
       const first = await ran(text, "machine", 20_000);
       const { kind } = first.did.how;
       ends[kind] = (ends[kind] ?? 0) + 1;
-      if (kind === "limit") continue;
+      // One that is refuted may spend all of it too: every kernel works a refuted value out again for each that reads it.
+      if (kind === "limit" || first.steps >= 20_000) continue;
       // Where a program is refuted, compiled code may count other claims than the machine (CLAUDE.md, "Open").
       if (kind === "refuted") {
         for (const variant of ["compiled", "late", "reference"] as const) assert.deepEqual((await ran(text, variant)).did, first.did, variant);

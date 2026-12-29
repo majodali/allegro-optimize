@@ -124,7 +124,7 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
   the machine worked them out at the line. Since 2026-12-29 an entry read in a structure that is worked out is at hand (`entryRead` in `index.ts`): 0.50 before and 0.04 with it,
   in one run of each, and 0.49 and 0.06 where the entries are read by place.
 - **So is arithmetic on what is worked out** (`computed` in `index.ts`), done by the primitive's own code: where `r.acc + 1`, `(r.acc * 7 + r.i) % 1000003` or, for floats, `float.mul(r.acc, 0.5)`
-  is handed on, the loop took 0.40 to 0.51, and takes 0.06. What a primitive refuses, as a division by zero, stays the machine's to tell. What a function gives, or a conditional, is still not at hand.
+  is handed on, the loop took 0.40 to 0.51, and takes 0.06. What a primitive refuses, as a division by zero, stays the machine's to tell. What a function gives is at hand there only in compiled code (`README.md`, "Functions handed over").
 - **Functions given back:** a loop with a function in its state that writes at each 100th of 8,000 turns took 1.40, and takes 0.87. Of 1,500 calls that work 200 turns and give a function, compiled code did the work before too, as a call of its own: 0.03 before and after.
 - **A structure as the state of a loop** (2026-12-29), as in `mk(i - 1, {n: s.n + 1, f: s.n})`, piled up until the host's stack ran out, each time the call was tried. 8,000 turns took 1.4 to 2.2. Three things changed:
   - A structure handed over counts as at hand. Where it is still put off as it was written, or under a name nothing has read, the machine makes it (`literal` in `machine-enter.ts`), as it does itself: that evaluates no entry, and takes no step.
@@ -137,9 +137,9 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
   | with a function that reads the last state | 1.65 | 0.26 |
   | the same, and a line written at each 100th | 0.91 | 0.63 |
   | the first state holds or is what a call gives | 1.84 to 1.97 | 0.71 to 0.83 |
-  | each entry is what a call gives, `{n: id(s.n + 1)}` | 1.66 | 1.1 to 1.3 |
+  | each entry is what a call gives, `{n: id(s.n + 1)}` | 1.66 | 0.03 to 0.05 |
 
-  In the last two rows what a function gives is not worked out before it is needed, as it may refuse or never end.
+  In the row before the last the machine is to call a function first, which it does not do before that is needed, as it may refuse or never end. The last row is since calls are worked out early (`README.md`, "Functions handed over").
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now

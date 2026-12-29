@@ -236,10 +236,15 @@ function look(x) {
   return atHand(x.from) ? force(x) : undefined;
 }
 function itemSeen(o, at) { return o instanceof List && (typeof at === "number" || typeof at === "bigint") && at >= 0 && at < o.length ? seen(o.items[Number(at)]) : undefined; }
-function ifSeen(c, a, b) { return c === true ? a : c === false ? b : undefined; }
 function sameSeen(a, b) { return typeof a !== "object" && typeof a === typeof b && a !== undefined ? a === b : undefined; }
+function allSeen(make, ...all) { return all.includes(undefined) ? undefined : make(...all); }
 function nothing() { return undefined; }
-function nowOf(f, arity) { return f instanceof Code && f.arity === arity && f.now !== undefined ? f.now : nothing; }
+function nowOf(f, arity) { return f instanceof Code && f.arity === arity && f.now !== undefined ? first(f.now) : nothing; }
+// One may call others, or itself. So many are called for one value, and then it is not at hand.
+const CALLS = { n: 0 };
+function first(f) { CALLS.n = 16; return f === undefined ? nothing : f; }
+function next(f) { return f === undefined || --CALLS.n < 0 ? nothing : f; }
+function nextOf(f, arity) { return f instanceof Code && f.arity === arity ? next(f.now) : nothing; }
 function joinSeen(a, b) { return typeof a === "string" && typeof b === "string" && a.length + b.length <= 1024 ? a + b : undefined; }
 // Nothing tells the kind of 64 bits handed over. Here they are read as a float, as the primitive reads them. Which
 // pattern stands for what is not a number does not matter, as what is worked out from any of them is the same.

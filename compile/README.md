@@ -99,7 +99,20 @@ being changed. Each function is compiled once for code that meets fields and onc
   its call is put off, and after some thousand turns the host's stack ran out. A function that only does a little work that can
   neither refuse nor go on for long also has `now` (`runtime-js.ts`): it gives its value from arguments that
   are at hand, and otherwise the call is put off as before. What the machine hands over counts as at hand where it is worked
-  out and is bits, a symbol or a function without fields. A function that reads one around it, and is made in compiled code, has no `now` yet.
+  out and is bits, a symbol or a function without fields.
+- **So does a function made in compiled code** (2026-12-29): what it reads of the functions around it is looked at when it is called (`near` in `emit-js.ts`). `now` may make a structure, where all its entries are at hand, and
+  call others, or itself: of a conditional only the branch taken is worked out, and after 16 calls for one value it is not at hand. Such steps are not counted. A call that always takes longer costs some 0.4 µs more at each turn.
+  A call of a known function that is put off is worked out early in the same way, so entries of a loop's state as `{n: id(s.n + 1)}` no longer pile up.
+
+  | Whole programs, 20,000 turns, compiled against the machine | Before | Now |
+  |---|---|---|
+  | a fold whose function reads a parameter, or is made by another | 0.03 to 0.05 | 0.02 to 0.04 |
+  | a name of its block, an entry, a list | 1.05 to 1.23 | 0.02 to 0.04 |
+  | makes a structure | 0.81 | 0.02 to 0.03 |
+  | calls another function, or two put together, `f(g(x))` | 0.66 to 0.67 | 0.02 to 0.04 |
+  | folds itself, three turns each time | 0.36 | 0.36 to 0.44 |
+
+  3,000 functions made and handed over take 5 ms, and took 80 to 105.
 
 ## Not yet
 
@@ -219,6 +232,10 @@ machine, the same words stand in several scopes with other values, so a function
 
 Loops with a structure as their state (`state.test.ts`): of 14 faults, 12 are caught, two of them by tests added for it. The other two take away a limit that saves time, and a check that is made again when the structure is taken. 480 random loops agreed,
 and 240 programs of the two random tests above.
+
+Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added for it. The other three only cost time. 320 random folds agreed, and 400 programs of the three random tests above.
+Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel, Allegro's own among them, works a refuted value out again for each that reads it:
+where each of a loop's entries reads two of the last, that doubles at each turn or so, until the budget is spent. The random tests leave such programs out.
 
 ## Measured
 

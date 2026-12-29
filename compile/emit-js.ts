@@ -94,6 +94,9 @@ class Shared {
   /** The claims counted, numbered as the symbols are. */
   readonly read = new Set<number>();
   readonly shapes = new Map<string, readonly number[]>();
+  /** The functions whose value may be asked for early, and what gives the code of that for each function. */
+  readonly early = new Set<Func>();
+  readonly earlyOf = new Map<Func, () => string | undefined>();
   readonly used = new Set<number>();
   readonly lefts: Left[] = [];
   constructor(readonly symbols: Symbols, readonly claims: Symbols) {}
@@ -130,10 +133,15 @@ class Shared {
   }
 }
 
-/** A function as a value: whoever calls it hands over values of any kind, or what evaluates them. `left`: itself as written, for the machine. */
-function codeOf(f: Func, captured: readonly string[], now?: string, left?: string): string {
+/**
+ * A function as a value: whoever calls it hands over values of any kind, or what evaluates them. `left`: itself as written, for the machine.
+ * `near`: what it reads of the functions around it, where that is at hand. Whether it has something to work out early is told where it is compiled.
+ */
+function codeOf(f: Func, captured: readonly string[], now?: string, left?: string, near?: readonly string[]): string {
   const { own, args } = entered(f);
-  return `new Code((${own.join(", ")}) => ${as(`f${f.id}(${[...args, ...captured].join(", ")})`, f.result, "any")}, ${f.arity}${now === undefined ? (left === undefined ? "" : ", undefined") : `, (${own.map((_, i) => `a${i}`).join(", ")}) => ${now}`}${left === undefined ? "" : `, () => ${left}`})`;
+  const given = own.map((_, i) => `a${i}`);
+  const early = near !== undefined ? `n${f.id} && ((${given.join(", ")}) => n${f.id}(${[...given, ...near].join(", ")}))` : now !== undefined ? `(${given.join(", ")}) => ${now}` : undefined;
+  return `new Code((${own.join(", ")}) => ${as(`f${f.id}(${[...args, ...captured].join(", ")})`, f.result, "any")}, ${f.arity}${early === undefined ? (left === undefined ? "" : ", undefined") : `, ${early}`}${left === undefined ? "" : `, () => ${left}`})`;
 }
 /** The same for a function that is given its last parameters, so many, when it is made a value. */
 function closedOver(f: Func, last: number, now?: string): string {
@@ -238,9 +246,18 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     }
   };
   /** A function as a value. What it reads of this one is read when it is called. */
-  const made = (n: Node & { readonly func: Func }, captured: readonly string[], held: Held): string => {
+  const made = (n: Extract<Node, { op: "function" }>, captured: readonly string[], held: Held): string => {
     closes = true;
-    return codeOf(n.func, captured, undefined, f.leftOf === undefined ? undefined : leftBy(n, held));
+    return codeOf(n.func, captured, undefined, f.leftOf === undefined ? undefined : leftBy(n, held), n.args.map((a) => near(a, held)));
+  };
+  /** What a function made here reads, where it is at hand when that is called. A name may have been worked out by then. */
+  const near = (a: Node, held: Held): string => {
+    // A name that holds a function gives it at once. It may be the one made here, so its name is asked, and not what it is.
+    if (a.op === "bound" && harmless(a, f)) return expr(a, "any", held);
+    const at = ready(a, held, { left: 24, near: true }) ?? "undefined";
+    if (a.op !== "bound" || held.has(a.binding)) return at;
+    variables.add(a.binding);
+    return `v${a.binding.id} !== undefined ? ${as(`v${a.binding.id}`, a.binding.kind, "any")} : ${at}`;
   };
   const handed = (callee: Func, i: number, a: Node, held: Held): string => (callee.lazy.has(i) ? put(a, held) : expr(a, callee.params[i], held));
 
@@ -279,7 +296,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   };
 
   /** Code that gives a value of kind "any" where it is at hand, and undefined where it is not. It evaluates nothing that may run long or refuse. */
-  const ready = (n: Node, held: Held, room: { left: number; /** For `now`: the parameters are what it is given. */ readonly given?: boolean }): string | undefined => {
+  const ready = (n: Node, held: Held, room: { left: number; /** For `now`: the parameters are what it is given. */ readonly given?: boolean; /** For what a function made here reads: no function is made in it. */ readonly near?: boolean }): string | undefined => {
     if (--room.left < 0) return undefined;
     /** The values of these, without the fields they carry. */
     const parts = (of: readonly Node[]): string[] | undefined => {
@@ -290,7 +307,8 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       return all.every((x) => x !== undefined) ? (all as string[]) : undefined;
     };
     switch (n.op) {
-      case "function": return n.args.length === 0 ? expr(n, "any", held) : undefined;
+      // What one reads of this function has other names where a call is worked out early.
+      case "function": return n.args.length === 0 || !(room.given || room.near) ? expr(n, "any", held) : undefined;
       case "word": case "text": case "truth": case "symbol": return expr(n, "any", held);
       case "constant": return `c${n.func.id}`;
       case "param":
@@ -308,9 +326,17 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         shared.read.add(i);
         return o === undefined ? undefined : `seen${i}(${content(n.args[0], o)})`;
       }
+      case "structure": {
+        // Its entries are at hand all of them. Where one is not it would be put off by what is given here, and that may be gone.
+        const all = n.args.map((a) => ready(a, held, room));
+        if (all.length === 0 || !all.every((x) => x !== undefined)) return undefined;
+        const names = all.map((_, i) => `x${i}`).join(", ");
+        return `allSeen((${names}) => ${n.keys === undefined ? `new List([${names}])` : `new ${shared.shape(n.keys)}(${names})`}, ${all.join(", ")})`;
+      }
       case "if": {
         const [c, a, b] = [parts([n.args[0]]), ready(n.args[1], held, room), ready(n.args[2], held, room)];
-        return c === undefined || a === undefined || b === undefined ? undefined : `ifSeen(${c[0]}, ${a}, ${b})`;
+        // Only the branch taken is worked out: the other may call the function again.
+        return c === undefined || (a === undefined && b === undefined) ? undefined : `((q = ${c[0]}) === true ? ${a} : q === false ? ${b} : undefined)`;
       }
       case "write": {
         if (room.given) return undefined;
@@ -323,10 +349,12 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         return x === undefined || e === undefined ? undefined : `heldSeen(${x}, ${expr(n.args[1], "any", held)}, ${e})`;
       }
       case "apply": {
-        // One that asked others in turn might go on for long.
-        if (room.given) return undefined;
         const to = parts([n.args[0]]);
-        return to && `nowOf(${to[0]}, ${n.args.length - 1})(${n.args.slice(1).map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
+        return to && `${room.given ? "nextOf" : "nowOf"}(${to[0]}, ${n.args.length - 1})(${n.args.slice(1).map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
+      }
+      case "call": {
+        shared.early.add(n.callee);
+        return `${room.given ? "next" : "first"}(n${n.callee.id})(${n.args.map((a) => ready(a, held, room) ?? "undefined").join(", ")})`;
       }
       case "same": {
         const all = parts(n.args);
@@ -423,8 +451,11 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   };
 
   const body = run(f.body, NONE, "    ", "return");
-  const now = f.asValue && f.captures.length === 0 ? ready(f.body, NONE, { left: 24, given: true }) : undefined;
+  const early = (): string | undefined => ready(f.body, NONE, { left: 24, given: true });
+  shared.earlyOf.set(f, early);
+  const now = f.asValue && f.captures.length === 0 ? early() : undefined;
   if (now !== undefined) nows.set(f, now);
+  if (f.asValue && f.captures.length > 0) shared.early.add(f);
   // Where something evaluated later reads the parameters, each turn has its own.
   const own = loops && closes;
   const names = f.params.map((_, i) => i);
@@ -461,7 +492,14 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
   const shared = new Shared(symbols, claims);
   const nows = new Map<Func, string>();
   const text = funcs.map((f) => func(f, mode, shared, nows)).join("\n");
+  // What is worked out early may itself call others so, which are met on the way.
+  const early = [...function* () {
+    for (const f of shared.early) {
+      const now = shared.earlyOf.get(f)?.();
+      yield `const n${f.id} = ${now === undefined ? "undefined" : `(${f.params.map((_, i) => `a${i}`).join(", ")}) => ${now}`};\n`;
+    }
+  }()].join("");
   const now = nows.get(funcs[0]);
   const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave } = HOST;\nlet q;\n`;
-  return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\nreturn { run: f0, value: ${codeOf(funcs[0], [], now)}, closed: ${closedOver(funcs[0], last, now)} };\n` };
+  return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: f0, value: ${codeOf(funcs[0], [], now)}, closed: ${closedOver(funcs[0], last, now)} };\n` };
 }
