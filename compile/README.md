@@ -272,9 +272,9 @@ was found to do. The other four are about claims and what they rest on, where a 
 twice or not at all, or not naming all it rests on. Some 1,400 random programs with other seeds agreed after that, 120 of them programs that write.
 
 Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added for it. The other three only cost time. 320 random folds agreed, and 400 programs of the three random tests above.
-Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel, Allegro's own among them, may
-take a number of steps that doubles at each turn to look over what is written after a refutation, or after a claim that waits, until the budget is spent. (Until 2026-12-29 this said that a refuted value is
-worked out again by each that reads it. That was wrong: `proposals/README.md`, 1.) The random tests leave such programs out.
+Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel took
+a number of steps that doubled at each turn to look over what is written after a refutation, or after a claim that waits. The machine here is mended (`UPSTREAM.md`; `look-ahead.test.ts`), and the reference kernel is not. (Until 2026-12-29 this said that a refuted value is
+worked out again by each that reads it. That was wrong: `proposals/README.md`, 1.) The random tests still leave out a refuted program that spends its budget.
 
 ## Measured
 

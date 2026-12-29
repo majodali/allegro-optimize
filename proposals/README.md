@@ -80,6 +80,16 @@ While looking ahead, a value that was worked out and is still not known is noted
 a function was opened, or one that was being opened no longer is.
 
 The first try had no such condition, and was wrong: a second look can get further, as the first may have opened a call. Answers stayed the same, but in 102 of 3,000 random programs a claim's record did not: some claims that are decided came out as waiting.
+This shows it: on `main` the last line is decided, and with the first try it came out as waiting.
+
+```
+f(x) => x + 1
+y = f(f(0))
+1 / 0
+y * 1
+(if y > f(y) then 1 else 0)
+```
+
 With the condition, 3,000 random programs and 2,400 more that wait on two late inputs gave the same lines, the same end, and the same record of every claim, as without the patch. One listed what it rests on in another order.
 None took more steps. This was compared on the kernel at the pin, with the same patch.
 
