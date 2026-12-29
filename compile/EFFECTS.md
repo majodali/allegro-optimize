@@ -126,7 +126,20 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 - **So is arithmetic on what is worked out** (`computed` in `index.ts`), done by the primitive's own code: where `r.acc + 1`, `(r.acc * 7 + r.i) % 1000003` or, for floats, `float.mul(r.acc, 0.5)`
   is handed on, the loop took 0.40 to 0.51, and takes 0.06. What a primitive refuses, as a division by zero, stays the machine's to tell. What a function gives, or a conditional, is still not at hand.
 - **Functions given back:** a loop with a function in its state that writes at each 100th of 8,000 turns took 1.40, and takes 0.87. Of 1,500 calls that work 200 turns and give a function, compiled code did the work before too, as a call of its own: 0.03 before and after.
-- **Still slow: a structure as the state of a loop, with an entry read only at the end.** 20,000 turns of `mk(i - 1, {n: s.n + 1, f: ...})` take about 1.5, with a function in it or without. The host's stack runs out, each time the call is tried.
+- **A structure as the state of a loop** (2026-12-29), as in `mk(i - 1, {n: s.n + 1, f: s.n})`, piled up until the host's stack ran out, each time the call was tried. 8,000 turns took 1.4 to 2.2. Three things changed:
+  - A structure handed over counts as at hand. Where it is still put off as it was written, or under a name nothing has read, the machine makes it (`literal` in `machine-enter.ts`), as it does itself: that evaluates no entry, and takes no step.
+  - Division counts as arithmetic there, but by zero. A sum too large for a number is worked out as a whole integer, where it was put off.
+  - What does pile up is given back one after another (`finished` in `index.ts`), and not each inside the last, so its length does not matter.
+
+  | The state, 8,000 turns | Before | Now |
+  |---|---|---|
+  | sums, conditionals, texts, floats, lists, structures in it (9 programs) | 1.48 to 2.15 | 0.03 to 0.06 |
+  | with a function that reads the last state | 1.65 | 0.26 |
+  | the same, and a line written at each 100th | 0.91 | 0.63 |
+  | the first state holds or is what a call gives | 1.84 to 1.97 | 0.71 to 0.83 |
+  | each entry is what a call gives, `{n: id(s.n + 1)}` | 1.66 | 1.1 to 1.3 |
+
+  In the last two rows what a function gives is not worked out before it is needed, as it may refuse or never end.
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now
@@ -150,7 +163,7 @@ sums and refutations stand after a line, for rule 3. 120 programs made at random
 the reference kernel. The faults planted are in `README.md`.
 
 `off.test.ts` does the same for what goes back put off: names shared by several parts, or that read themselves through a function, loops, functions made at a run, and entries that
-refuse or never end. Its 100 random programs build structures of what they do not work out. `made.test.ts` does it for functions given back. One that does not end is stopped, and what it wrote is compared.
+refuse or never end. Its 100 random programs build structures of what they do not work out. `made.test.ts` does it for functions given back, and `state.test.ts` for loops with a structure as their state. One that does not end is stopped, and what it wrote is compared.
 
 A program may take a step more than on the machine where compiled code asks for an argument that is not read there first. That was so before.
 

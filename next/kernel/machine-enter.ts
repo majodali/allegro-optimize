@@ -4,7 +4,8 @@
 
 import type { Kernel, Rest } from "./interface.js";
 import { LimitReached, Refuted, Struct } from "./values.js";
-import type { Expr, Fn, Lazy, ScopeV, V } from "./values.js";
+import type { Expr, Fn, Lazy, V } from "./values.js";
+import { ScopeV } from "./values.js";
 import type { Ctl, Gen, MachineState, Parts, Step } from "./machine-state.js";
 import { Call, Signal } from "./machine-state.js";
 import type { Evaluation } from "./machine-evaluation.js";
@@ -21,6 +22,8 @@ export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => 
 /** What the machine lends it. `structure` makes a structure the machine takes as one it evaluated. */
 export interface Lent {
   structure(entries: Struct["entries"]): Struct;
+  /** Makes a structure that is put off as it was written, as evaluating it does: that evaluates no entry, and takes no step. Undefined where the machine is to do it itself. */
+  literal(v: Lazy): Struct | undefined;
   /** The function as written that one was made from. */
   writtenOf(fn: Fn): Fn;
   /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
@@ -148,6 +151,14 @@ export function makeEntered(m: MachineState) {
       for (const [claim, times] of claims) m.core.decidedElsewhere(claim, times, [{ kind: "kernel", variant: m.variant }, ...rests]);
     },
     untouched: (call) => call.open && call.happened === m.happened,
+    literal: (v) => {
+      if (v.done || v.busy || !(v.value instanceof Struct) || m.scratch !== undefined || m.programs !== undefined || m.ahead) return undefined;
+      const s = ev.evaluate(v.value, v.scope);
+      if (!(s instanceof Struct)) return undefined;
+      [v.value, v.done] = [s, true];
+      if (v.scope.params !== undefined) v.scope = new ScopeV(undefined);
+      return s;
+    },
     structure: (entries) => {
       const s = new Struct(entries);
       m.core.built.add(s);

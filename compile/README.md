@@ -217,6 +217,9 @@ can tell, and three are safeguards for which no program that needs them was foun
 **A wrong answer was found by these programs, and it was there before them** (2026-12-29). A structure, or a name of a block, was compiled once for each place it is *written*. In a loop that hands on functions made on the
 machine, the same words stand in several scopes with other values, so a function could read `v` of another turn: 1 for 2, or a loop without end. Now it is once for each place it *stands* (`standing` in `lower.ts`).
 
+Loops with a structure as their state (`state.test.ts`): of 14 faults, 12 are caught, two of them by tests added for it. The other two take away a limit that saves time, and a check that is made again when the structure is taken. 480 random loops agreed,
+and 240 programs of the two random tests above.
+
 ## Measured
 
 `npm run bench`, 2026-12-20, Node 22, with nothing beside it: the second of two runs, which agree

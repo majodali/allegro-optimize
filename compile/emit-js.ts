@@ -338,11 +338,12 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
           return all && `joinSeen(${all.join(", ")})`;
         }
         const [of, op] = n.name.split(".");
-        if (!/^(add|sub|mul|lt|gt|le|ge)$/.test(op ?? "")) return undefined;
+        if (!/^(add|sub|mul|div|mod|lt|gt|le|ge)$/.test(op ?? "")) return undefined;
         const all = parts(n.args);
         if (all === undefined) return undefined;
         const gives = PRIMITIVES[n.name][1];
-        const e = `a ${JS[op]} b${of === "int" && op === "mul" && mode === "numbers" ? " + 0" : ""}`;
+        // By zero it is not at hand: that is refused only where it is needed.
+        const e = of === "int" && (op === "div" || op === "mod") ? `b == 0 ? undefined : ${op === "div" ? "D" : "M"}(a, b)` : `a ${JS[op]} b${of === "int" && op === "mul" && mode === "numbers" ? " + 0" : ""}`;
         return `${of}Seen(${all.join(", ")}, (a, b) => ${gives === "float" ? `new Float(${e})` : e})`;
       }
       default: return undefined;

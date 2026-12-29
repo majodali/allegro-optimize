@@ -266,7 +266,8 @@ function toInt(x) {
 function intSeen(a, b, f) {
   if (typeof a !== "number" || typeof b !== "number") return undefined;
   const t = f(a, b);
-  return typeof t === "boolean" || (t <= 9007199254740991 && t >= -9007199254740991) ? t : undefined;
+  // One too large is worked out in the other way of holding integers. Put off, each turn of a loop would add to it.
+  return typeof t === "number" ? C(t) : t;
 }
 `,
   bigint: `function W(t) { return BigInt.asIntN(64, t); }
@@ -286,7 +287,7 @@ function toInt(x) {
 function intSeen(a, b, f) {
   if (typeof a !== "bigint" || typeof b !== "bigint") return undefined;
   const t = f(a, b);
-  return typeof t === "boolean" ? t : W(t);
+  return typeof t === "bigint" ? W(t) : t;
 }
 `,
 };

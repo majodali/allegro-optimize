@@ -306,19 +306,22 @@ function instanceOf(w: World, fn: Fn, lent: Lent): { readonly versions: (fields:
   return { versions: known.versions, own: it.own };
 }
 
-/** What a name is bound to, where that is worked out. */
-const boundTo = (name: Sym, from: NameRef["scope"], rests?: Reads): V | undefined => {
+/** What a name is bound to, where that is worked out or may be looked into. */
+const boundTo = (name: Sym, from: NameRef["scope"], rests: Reads | undefined, room: Room): V | undefined => {
   for (let s: typeof from | undefined = from; s !== undefined; s = s.parent) {
     const b = s.bindings.get(name);
     if (b !== undefined) {
       if (rests !== undefined && b.memo !== undefined) for (const r of b.rests) rests.add(r);
-      return b.memo;
+      // One nothing has read yet may be a value put off, which is looked into as any. Names may stand for each other in a circle.
+      return b.memo ?? (b.value instanceof Lazy && --room.reads >= 0 ? b.value : undefined);
     }
   }
   return undefined;
 };
 /** So many entries are read and sums worked out to find a value. Where a loop hands on what it does not need they stand in each other without end, and each call would go through them all. */
 const READS = 8;
+/** What is left of that, and, where a structure that is put off as it was written may be made, what makes it. */
+interface Room { reads: number; readonly literal?: (v: Lazy) => V | undefined }
 /** In a structure of more entries than this, one is not looked for: that is to cost next to nothing. */
 const LOOKED_THROUGH = 16;
 /**
@@ -326,16 +329,16 @@ const LOOKED_THROUGH = 16;
  * evaluated here. A type is written on a value as a name not yet looked up, so a name is, and so is an entry read in a
  * structure that is worked out. Arithmetic on what is worked out is done here. `rests` gets what it rests on.
  */
-const settled = (v: V, rests?: Reads, room = { reads: READS }): V | undefined => {
+const settled = (v: V, rests?: Reads, room: Room = { reads: READS }): V | undefined => {
   for (;;) {
     if (v instanceof Lazy) {
       const x: V = v.value;
-      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests) : x instanceof Sym ? boundTo(x, v.scope, rests) : x instanceof Expr ? workedOutHere(x, v.scope, rests, room) : undefined;
+      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests, room) : x instanceof Sym ? boundTo(x, v.scope, rests, room) : x instanceof Expr ? workedOutHere(x, v.scope, rests, room) : x instanceof Struct && x.entries.length <= MANY ? room.literal?.(v) : undefined;
       if (to === undefined) return undefined;
       if (rests !== undefined) for (const r of v.rests) rests.add(r);
       v = to;
     } else if (v instanceof NameRef) {
-      const to = boundTo(v.sym, v.scope, rests);
+      const to = boundTo(v.sym, v.scope, rests, room);
       if (to === undefined) return undefined;
       v = to;
     } else if (v instanceof CellV && v.filled) {
@@ -345,13 +348,13 @@ const settled = (v: V, rests?: Reads, room = { reads: READS }): V | undefined =>
   }
 };
 /** A value of an expression that is found at next to no cost: an entry read, or arithmetic. */
-function workedOutHere(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+function workedOutHere(x: Expr, scope: ScopeV, rests: Reads | undefined, room: Room): V | undefined {
   if (--room.reads < 0) return undefined;
   if (x.fn instanceof KernelPrim) return x.fn.name === "get" ? entryRead(x, scope, rests, room) : undefined;
   return x.fn instanceof Prim ? computed(x.fn, x.args, scope, rests, room) : undefined;
 }
 /** A part of such an expression, worked out; undefined where it is not. */
-function partOf(x: V, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+function partOf(x: V, scope: ScopeV, rests: Reads | undefined, room: Room): V | undefined {
   const from = x instanceof Param ? scope.params?.get(x) : x instanceof Expr ? workedOutHere(x, scope, rests, room) : x instanceof Lazy || x instanceof NameRef || x instanceof Bits ? x : undefined;
   return from === undefined ? undefined : settled(from, rests, room);
 }
@@ -364,7 +367,7 @@ const ON_BITS = {
   bits: (bytes: Uint8Array, bitLength = bytes.length * 8) => new Bits(bytes, bitLength),
 } as unknown as PrimitiveContext;
 /** What a primitive gives for arguments that are worked out, by its own code. Where it refuses them the machine is to say so. */
-function computed({ declaration: d }: Prim, args: readonly V[], scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+function computed({ declaration: d }: Prim, args: readonly V[], scope: ScopeV, rests: Reads | undefined, room: Room): V | undefined {
   if (d.purity !== "pure" || d.arity !== args.length || !ARITHMETIC.test(NAMES.get(d.hash) ?? "")) return undefined;
   const given: V[] = [];
   for (const a of args) {
@@ -384,7 +387,7 @@ function computed({ declaration: d }: Prim, args: readonly V[], scope: ScopeV, r
  * What `r.x`, `r[0]` or `r.x.y` reads, as the structure holds it, where the structure is worked out and that is plain to see. Left out, and so for the
  * machine to work out: a structure that carries a field some rule may hand on, one with a key that is private or not worked out, and an entry that is not there.
  */
-function entryRead(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+function entryRead(x: Expr, scope: ScopeV, rests: Reads | undefined, room: Room): V | undefined {
   if (x.args.length !== 2) return undefined;
   const [of, key] = x.args;
   const s = partOf(of, scope, rests, room);
@@ -411,7 +414,9 @@ function entryRead(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { rea
 function atHand(w: World, v: V): boolean {
   const rests = new Reads(false, w.lent !== undefined);
   try {
-    const x = settled(v, rests);
+    const x = settled(v, rests, { reads: READS, literal: w.lent?.literal });
+    // Its entries are taken when they are read. One with many is not made for what may not need it.
+    if (x instanceof Struct) return x.fields === undefined && x.entries.length <= MANY && (x.entries.every(([key]) => key === null) || x.entries.every(([key]) => key !== null && settled(key) instanceof Sym));
     return x instanceof Bits ? x.fields === undefined && (x.whole || x.bitLength === 1) && x.bitLength < 512 : x instanceof Fn ? x.fields === undefined : x instanceof Quoted || isPrimitive(x);
   } catch (e) {
     if (e === WEAKER) return false;
@@ -524,7 +529,12 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V> }
+interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[] }
+/** Makes the scopes that are still to be made, and gives the answer. */
+const finished = <T>(to: Asked, x: T): T => {
+  for (let next = to.todo?.pop(); next !== undefined; next = to.todo?.pop()) next();
+  return x;
+};
 /** What evaluates a value that is put off. Asked with true it evaluates nothing, and tells what is left (Leave), or its value, or what else evaluates it. */
 type Evaluates = (left?: true) => unknown;
 /** Keeps what was answered, for when it is handed over. Not where an entry was handed over: this call alone knows what that rests on. */
@@ -573,7 +583,7 @@ function asWritten(to: Asked, of: Evaluates | CodeValue, x: Leave, made: Made): 
   const it = new Lazy(x.left.part as V, NOWHERE);
   (to.off as NonNullable<Asked["off"]>).set(of, it);
   made.world.off = true;
-  it.scope = scopeOf(to, x, made);
+  (to.todo as (() => void)[]).push(() => { it.scope = scopeOf(to, x, made); });
   return it;
 }
 /** A function made in compiled code, which the machine makes again from what it is written as and reads: once in an answer, however often it stands there. */
@@ -763,15 +773,15 @@ export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: re
   const codeIn = (m: Made): CodeValue["code"] => (shared === undefined ? m.value : m.closed(...shared.own.map((v) => waiting(v, m, m.reads)))).code;
   // The machine has counted the call itself, so entering the function is free.
   return (args, steps) => answered(w, versions, steps + 1, (m) => {
-    const to: Asked = { k, structure: lent.structure, off: new Map() };
+    const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [] };
     let x: unknown;
     try {
       x = codeIn(m)(...args.map((a) => waiting(a, m, m.reads)));
     } catch (e) {
       if (!(e instanceof Leave)) throw e;
-      return new Remaining(e.left.part as V, scopeOf(to, e, m));
+      return finished(to, new Remaining(e.left.part as V, scopeOf(to, e, m)));
     }
-    return given(to, x, "any", m) as unknown as V;
+    return finished(to, given(to, x, "any", m) as unknown as V);
   });
 }
 

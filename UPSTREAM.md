@@ -7,7 +7,7 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 
 **Changed here**, so that the machine can ask something else to answer a call (about 240 lines):
 
-- `next/kernel/machine-enter.ts` is ours: Allegro has no such file. It holds what may answer, what the machine lends it, and how it is asked.
+- `next/kernel/machine-enter.ts` is ours: Allegro has no such file. It holds what may answer, what the machine lends it (one of these makes a structure that is put off, in the place of its evaluation), and how it is asked.
 - `next/kernel/machine.ts`: `machineWith` makes a machine that asks. `createMachine` gives the machine as Allegro has it, which
   never hands a call over.
 - `next/kernel/machine-state.ts`, `machine-tasks.ts`, `machine-evaluation.ts` and `machine-observer.ts`: where a call is handed over, and the

@@ -42,7 +42,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 161 of 161 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 168 of 168 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -61,13 +61,13 @@ What compiled code has put off, and nothing has read, goes back put off, for the
 
 **Proposed next, not yet agreed:**
 
-1. A structure as the state of a loop, with an entry that is read only at the end: it piles up until the host's stack runs out, and takes about 1.5 times the machine's time (`compile/EFFECTS.md`, "Values still put off").
-2. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads one around it. In a long fold its calls still pile
+1. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads one around it. In a long fold its calls still pile
    up, until the machine takes over.
-3. Later: deep recursion, and the Wasm decision (step 5 of the plan).
+2. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**
 
+- A loop whose state holds what a call gives, as `{n: id(s.n + 1)}`, still piles up, and may take up to 1.3 times the machine's time (`compile/EFFECTS.md`, "Values still put off").
 - A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
