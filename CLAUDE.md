@@ -62,7 +62,8 @@ works it out again, whether compiled code or the machine asks (same file, "Who w
 
 **Proposed next, not yet agreed:**
 
-1. The Wasm decision (step 5 of the plan).
+1. The Wasm decision (step 5 of the plan) is prepared: `survey/WASM.md` proposes no Wasm now. The parser, typed programs and `m4` spend no step in functions it suits.
+2. In its place, a faster SHA-256 in `next/kernel/hash.ts`, and digests kept: hashing is a fifth to two fifths of a whole program's time.
 
 **Open:**
 
