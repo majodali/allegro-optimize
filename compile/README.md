@@ -143,6 +143,20 @@ being changed. Each function is compiled once for code that meets fields and onc
 
   3,000 functions made and handed over take 5 ms, and took 80 to 105.
 
+- **What a loop starts from may be what a call gives** (2026-12-29). In `fold(f, n, g(x))` nothing says that `g(x)` is needed: it may refuse, or never end. While it was put off, so was all that was made of it, turn after turn. Now it is
+  tried when something is first to be made of it (`attempt` in `runtime-js.ts` and `index.ts`), and stays put off where it refuses, decides a claim, needs the machine or takes too long. So does each value put off that a later turn reads.
+  - **How long.** Half of the steps to spare. Those are 262,144 at first, and grow by one for each four taken otherwise. Each value is tried once, and what reads one that was not to be had is not had either.
+  - **These steps are not counted**, nor is a long text joined there. So a program may count some 262,144 steps fewer than it takes, and a quarter of what it counts. A budget still ends one that goes on.
+  - **A call the machine hands over put off** is tried too, by the compiled code of what it calls (`calledHere`), three times at most. The machine lends the function where its name was not read yet (`named` in `machine-enter.ts`).
+
+  | Whole programs, 10,000 turns, compiled against the machine | Before | Now |
+  |---|---|---|
+  | a fold in a function that starts from a call, or a name for one | 0.14 to 0.18 | 0.03 to 0.04 |
+  | a structure as the state, in a function | 0.12 to 0.14 | 0.03 to 0.04 |
+  | the same, where the machine calls the loop | 0.85 to 0.87 | 0.03 |
+  | a state in the middle that is what a call gives | 0.87 | 0.03 |
+  | an entry that never ends or refuses, and is not needed | 0.27 to 0.31 | 0.37 to 0.38 |
+
 ## Not yet
 
 - **Without a budget a function that does not end runs on**, and so may one the machine refuses: where one part refuses
@@ -275,6 +289,9 @@ Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added
 Functions made early, and more calls for one value (2026-12-29): of 22 faults, 13 are caught, three of them by tests added for it. Six of the others only cost time. One changed nothing, and what it was in is gone. One is a
 safeguard, about patterns that are not a number, and one compiles code for deep recursion twice. 480 random folds with other seeds agreed, and 360 programs of the three random tests above. A function handed over was compiled several times when its first calls stood in each other, up to the point where it was refused
 for that: now it is compiled once.
+
+What a loop starts from, tried in few steps (`start.test.ts`, 2026-12-29): of 26 faults, 11 are caught, three of them by tests added for it. Of the other 15, 12 only cost time, or send a call to the machine or start it again in vain. Three are safeguards: a constant tries
+nothing, and the machine lends no function while it is observed, nor one whose name was read. 720 random programs of this kind with other seeds agreed, with their claims, and 560 of the four random tests above.
 
 Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel took
 a number of steps that doubled at each turn to look over what is written after a refutation, or after a claim that waits. The machine here is mended (`UPSTREAM.md`; `look-ahead.test.ts`), and the reference kernel is not. (Until 2026-12-29 this said that a refuted value is

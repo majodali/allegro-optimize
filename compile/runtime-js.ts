@@ -17,7 +17,7 @@ export const DEEPEST = 2_000_000;
 /** How many calls may be made to work one value out early: many where that has paid, and few where it has not. */
 const [MANY_CALLS, FEW] = [256, 16];
 
-const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally } = HOST;
+const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
 const FUEL = HOST.fuel;
 function charge(bits) { if (bits >= 64) FUEL.spend(Math.floor(bits / 64)); }
@@ -25,13 +25,14 @@ function X() { throw INEXACT; }
 function R() { throw REFUSE; }
 // Counts a claim that holds, by its number.
 function T(n) {
+  if (FUEL.trying) throw TOO_LONG;
   const c = tally.get(n);
   tally.set(n, c === undefined ? 1 : c + 1);
 }
 
-// What is evaluated when first needed. \`from\`: what the kernel handed over, where it did; \`looked\`: whether that was at hand was asked.
+// What is evaluated when first needed. \`from\`: what the kernel handed over, where it did; \`looked\`: whether it is at hand was asked; \`hard\`: it was tried, and is not.
 // \`d\`: in code for deep recursion, a generator function that does what \`f\` does.
-class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.d = d; this.stays = false; } }
+class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.hard = false; this.d = d; this.stays = false; } }
 // The value of an entry, which takes its place. Not where that is this call's alone (\`stays\`): the next is to work it out again.
 function entry(o, name, t) {
   const v = force(t);
@@ -39,9 +40,11 @@ function entry(o, name, t) {
   return v;
 }
 function force(t) {
-  if (t.v === undefined) { t.v = t.f(); t.f = null; t.d = undefined; }
+  if (t.v === undefined) { if (FUEL.trying) tried(t); t.v = t.f(); t.f = null; t.d = undefined; }
   return t.v;
 }
+// While a value is tried, each other that it needs is a step, and one that was not to be had is not tried again.
+function tried(t) { if (t.hard || --FUEL.n < 0) throw TOO_LONG; }
 function F(x) { return x instanceof Thunk ? force(x) : x; }
 
 // Code for deep recursion is made of generators, which yield each call, and each value put off that they need, to be
@@ -63,7 +66,7 @@ function drive(cur) {
       if (++WAITING.n > ${DEEPEST}) { WAITING.n = before; throw new RangeError("too many calls wait"); }
       waits.push(cur, filling);
       v = undefined;
-      if (r.value instanceof Thunk) { filling = r.value; cur = filling.d(); } else { filling = undefined; cur = r.value; }
+      if (r.value instanceof Thunk) { if (FUEL.trying) tried(r.value); filling = r.value; cur = filling.d(); } else { filling = undefined; cur = r.value; }
     }
   }
 }
@@ -285,10 +288,27 @@ function floatText(x) { return x !== x ? "nan" : x === Infinity ? "inf" : x === 
 
 // What can be told without evaluating anything, and undefined where it cannot: an entry or an argument
 // that is already there to be worked out is, so what is put off does not pile up.
-function seen(x) { return x instanceof Thunk ? x.v === undefined && x.from !== undefined && !x.looked ? look(x) : x.v : x; }
+function seen(x) { return x instanceof Thunk ? x.v === undefined && !x.looked ? look(x) : x.v : x; }
 function look(x) {
   x.looked = true;
-  return atHand(x.from) ? force(x) : undefined;
+  return x.from !== undefined && atHand(x.from) ? force(x) : attempt(x);
+}
+// Works out what was put off, as something is to be made of it: else that is put off too, and in a loop so is all that comes
+// after. Nothing may need it, so it is given few steps, and stays put off where they do not do, or it refuses or decides a claim.
+function attempt(x) {
+  if (x.hard) return undefined;
+  const { n, most, at } = CALLS, waiting = WAITING.n;
+  try {
+    FUEL.attempt(() => { force(x); });
+  } catch (e) {
+    if (!stopped(e)) throw e;
+    x.hard = true;
+    WAITING.n = waiting;
+  }
+  CALLS.n = n;
+  CALLS.most = most;
+  CALLS.at = at;
+  return x.v;
 }
 function itemSeen(o, at) { return o instanceof List && (typeof at === "number" || typeof at === "bigint") && at >= 0 && at < o.length ? seen(o.items[Number(at)]) : undefined; }
 function sameSeen(a, b) { return typeof a !== "object" && typeof a === typeof b && a !== undefined ? a === b : undefined; }

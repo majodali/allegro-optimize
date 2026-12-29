@@ -189,8 +189,8 @@ test("long texts and lists that are copied cost steps, and no more than on the m
   };
   // Doubled 16 times, and read: a step for each 64 bytes joined.
   assert.ok(took("long(t, n) => if n == 0 then t else long(t ++ t, n - 1)\nexport f(n) => text.byte(long(\"ab\", n), 70000)\n", 16n) > 1_500);
-  // The same in a structure, where a join of short texts is not put off, and one of these is.
-  assert.ok(took("long(r, n) => if n == 0 then r.t else long({t: r.t ++ r.t}, n - 1)\nexport f(n) => text.byte(long({t: \"ab\"}, n), 70000)\n", 16n) > 1_500);
+  // The same in a structure, where a join of short texts is not put off, and one of these is. Each but the last is worked out before it is needed, and is not counted.
+  assert.ok(took("long(r, n) => if n == 0 then r.t else long({t: r.t ++ r.t}, n - 1)\nexport f(n) => text.byte(long({t: \"ab\"}, n), 70000)\n", 16n) > 1_000);
   // Grown by a character 3,000 times: next to nothing but the turns.
   assert.ok(took("grow(t, n) => if n == 0 then t else grow(t ++ \"x\", n - 1)\nexport f(n) => text.byte(grow(\"\", n), 7)\n", 3_000n) < 3_200);
   // Two lists made from one of 6,400 entries: the second is a copy.
@@ -598,9 +598,9 @@ test("what comes back is used as the machine's own", async () => {
 
 test("compiled code takes over a call that is open on the machine", async () => {
   // The parser is one call. The machine begins it, and compiled code answers it from a call inside it.
-  const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(64)), "late");
+  const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(128)), "late");
   assert.ok(parser.entered!.takenOver >= 1);
-  assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(64)), "machine")).steps, "what the machine did for nothing is not charged");
+  assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(128)), "machine")).steps, "what the machine did for nothing is not charged");
   const count = "count(n) => if n == 0 then 0 else 1 + count(n - 1)\n";
   assert.ok((await same(program(`${SAY}${count}say(count(300))`))).takenOver >= 1);
   // Not where doing it again would show: an effect inside the call, a claim it decided, an answer it waits for.

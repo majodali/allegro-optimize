@@ -3,8 +3,8 @@
 // Added in allegro-optimize (UPSTREAM.md): Allegro has no such file.
 
 import type { Kernel, Rest } from "./interface.js";
-import { Expr, KernelPrim, Lazy, LimitReached, Prim, Refuted, Struct } from "./values.js";
-import type { Fn, Sym, V } from "./values.js";
+import { Expr, Fn, KernelPrim, Lazy, LimitReached, Prim, Refuted, Struct } from "./values.js";
+import type { Sym, V } from "./values.js";
 import { ScopeV } from "./values.js";
 import type { Ctl, Gen, MachineState, Parts, Step } from "./machine-state.js";
 import { Call, Signal } from "./machine-state.js";
@@ -24,6 +24,8 @@ export interface Lent {
   structure(entries: Struct["entries"]): Struct;
   /** Makes a structure that is put off as it was written, as evaluating it does: that evaluates no entry, and takes no step. Undefined where the machine is to do it itself. */
   literal(v: Lazy): Struct | undefined;
+  /** The function a name is bound to that nothing has read yet, made as reading it does: that takes no step. Undefined where it is bound to no function as it was written, or the machine is to do it itself. */
+  named(name: Sym, from: ScopeV): Fn | undefined;
   /** The function as written that one was made from. */
   writtenOf(fn: Fn): Fn;
   /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
@@ -178,6 +180,17 @@ export function makeEntered(m: MachineState) {
       [v.value, v.done] = [s, true];
       if (v.scope.params !== undefined) v.scope = new ScopeV(undefined);
       return s;
+    },
+    named: (name, from) => {
+      if (m.scratch !== undefined || m.programs !== undefined || m.ahead || m.reaching !== undefined || m.core.observed()) return undefined;
+      let s: ScopeV | undefined = from;
+      while (s !== undefined && !s.bindings.has(name)) s = s.parent;
+      const b = s?.bindings.get(name);
+      if (s === undefined || b === undefined || b.memo !== undefined || !(b.value instanceof Fn)) return undefined;
+      const fn = ev.evaluate(b.value, s);
+      if (!(fn instanceof Fn)) return undefined;
+      [b.memo, b.rests] = [fn, []];
+      return fn;
     },
     structure: (entries) => {
       const s = new Struct(entries);

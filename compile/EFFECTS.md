@@ -163,10 +163,10 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
   | sums, conditionals, texts, floats, lists, structures in it (9 programs) | 1.48 to 2.15 | 0.03 to 0.06 |
   | with a function that reads the last state | 1.65 | 0.26 |
   | the same, and a line written at each 100th | 0.91 | 0.63 |
-  | the first state holds or is what a call gives | 1.84 to 1.97 | 0.71 to 0.83 |
+  | the first state holds or is what a call gives | 1.84 to 1.97 | 0.71 to 0.83, and since 0.03 to 0.04 |
   | each entry is what a call gives, `{n: id(s.n + 1)}` | 1.66 | 0.03 to 0.05 |
 
-  In the row before the last the machine is to call a function first, which it does not do before that is needed, as it may refuse or never end. The last row is since calls are worked out early (`README.md`, "Functions handed over").
+  In the row before the last the machine is to call a function first, which it does not do before that is needed, as it may refuse or never end. Compiled code now tries it in few steps (`README.md`, "Functions handed over"). The last row is since calls are worked out early (`README.md`, "Functions handed over").
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now

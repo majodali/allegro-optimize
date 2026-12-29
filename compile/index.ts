@@ -57,7 +57,34 @@ class Fuel {
   get used(): number {
     return this.given - this.n;
   }
+  /** True while a value is tried that nothing may need (`attempt`). */
+  trying = false;
+  /** The steps that may go into such values, and how many were taken when they were last added to. */
+  private spare = SPARE;
+  private seen = 0;
+  /**
+   * Works out what nothing may need, in few steps: half of those to spare, which grow by one for each four that are taken otherwise. They are not counted.
+   * It throws where they do not do.
+   */
+  attempt(f: () => void): void {
+    if (this.trying) return f();
+    const { n, used } = this;
+    this.spare = Math.min(SPARE, this.spare + Math.max(0, used - this.seen) / 4);
+    this.seen = used;
+    const some = Math.floor(this.spare / 2);
+    if (some < 128) throw TOO_LONG;
+    this.trying = true;
+    this.n = some;
+    try {
+      f();
+    } finally {
+      this.spare -= some - Math.max(0, this.n);
+      this.trying = false;
+      this.n = n;
+    }
+  }
   private fill(): void {
+    if (this.trying) throw TOO_LONG;
     const some = Math.min(this.rest, 2 ** 30);
     if (!(some > 0)) throw SPENT;
     this.rest -= some;
@@ -79,6 +106,10 @@ class Fuel {
     this.n -= steps;
   }
 }
+/** Thrown where a value that nothing may need is not worked out so soon, or by a claim: what is not needed decides none. */
+const TOO_LONG = { name: "too long" };
+/** So many steps may go into such values before any other is taken. */
+const SPARE = 2 ** 18;
 /** Thrown where a function comes to what the machine must evaluate, in place of its value: that part, and the values it reads. */
 class Leave {
   constructor(readonly left: Left, readonly values: readonly unknown[]) {}
@@ -98,7 +129,7 @@ interface Carried { readonly value: unknown; readonly name: Sym; readonly held: 
 interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** For one made in compiled code: itself as written, with what it reads. */ readonly left?: () => unknown; /** What gives the generator of a call, in code for deep recursion. */ deep?: (...args: unknown[]) => unknown; /** What it was compiled to, where it was handed over, and for deep recursion. */ made?: Made; madeDeep?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
 /** The keys of a table, which others may share: its own are the first of them. */
 /** What is put off (runtime-js.ts). */
-interface Put { f: (() => unknown) | null; v: unknown; d: (() => unknown) | undefined; from?: V; stays: boolean }
+interface Put { f: (() => unknown) | null; v: unknown; d: (() => unknown) | undefined; from?: V; stays: boolean; looked: boolean }
 interface Keys { readonly names: string[]; readonly keys: Sym[] }
 /** The runtime (runtime-js.ts): the classes values are held in, and what reads them. */
 interface Runtime {
@@ -142,6 +173,9 @@ interface World {
   readonly working: Map<PutOff, unknown>;
   /** What is kept from one call to the next and holds such a value now: it is to be worked out again by the next. */
   readonly holding: { readonly t: Put; readonly f: Put["f"]; readonly d: Put["d"] }[];
+  /** How often each call the machine handed over put off was tried, and how many were worked out. */
+  readonly tried: WeakMap<Lazy, number>;
+  called: number;
   /** More than 0 while a constant of compiled code is worked out. */
   readonly lasting: { n: number };
   /** Who is answered now. */
@@ -159,7 +193,7 @@ export const INSTANCES = 4;
 const worlds = new WeakMap<Kernel, World>();
 const worldOf = (k: Kernel): World => {
   let w = worlds.get(k);
-  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), working: new Map(), holding: [], lasting: { n: 0 }, shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
+  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), working: new Map(), holding: [], tried: new WeakMap(), called: 0, lasting: { n: 0 }, shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
   return w;
 };
 const isPrimitive = (v: unknown): v is Prim | KernelPrim => v instanceof Prim || v instanceof KernelPrim;
@@ -171,7 +205,7 @@ const runtimeOf = (w: World, mode: Mode): Runtime => {
   const spelling = (s: Sym): string => bytesText(new TextEncoder().encode(s.fqn));
   const property = (s: Sym): string => `$${w.symbols.number(s)}`;
   const properties = { has: (s: Sym) => w.symbols.has(s), get: property };
-  return (w.runtimes[mode] ??= new Function("HOST", runtime(mode))({ INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand: (v: V) => atHand(w, v), tally: w.tally, fuel: w.fuel }));
+  return (w.runtimes[mode] ??= new Function("HOST", runtime(mode))({ INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand: (v: V) => atHand(w, v), tally: w.tally, fuel: w.fuel, TOO_LONG, stopped }));
 };
 
 /** The compiled functions in one way of holding an integer, on the runtime of their kernel. */
@@ -468,13 +502,41 @@ const refuse = (): never => {
   throw REFUSE;
 };
 
+/** True where a value that was tried is to stay put off for what was thrown. */
+const stopped = (e: unknown): boolean => e === TOO_LONG || e === REFUSE || e === INEXACT || e === CARRIES || e === WEAKER || e === PUT_OFF || e instanceof RangeError || e instanceof Leave || e instanceof NotWorkedOut || e instanceof NotHanded;
+/** So often a call is tried that the machine handed over put off: a run may come to nothing and start again. */
+const TRIES = 3;
+/** While a value is tried: that of a call the machine has put off, by the compiled code of what it calls. It stays put off on the machine. */
+function calledHere(it: Lazy, made: Made, reads: Reads): unknown {
+  const { world: w } = made;
+  const x: V = it.value;
+  const n = w.tried.get(it) ?? 0;
+  if (!(x instanceof Expr) || n >= TRIES || w.lasting.n > 0) throw new NotWorkedOut(it);
+  w.tried.set(it, n + 1);
+  const { scope } = it;
+  const by = x.fn instanceof NameRef ? w.lent?.named(x.fn.sym, x.fn.scope) : undefined;
+  const fn = by ?? (x.fn instanceof Fn ? x.fn : x.fn instanceof Param || x.fn instanceof NameRef || x.fn instanceof Lazy ? partOf(x.fn, scope, reads, { reads: READS }) : undefined);
+  if (!(fn instanceof Fn) || fn.fields !== undefined || fn.params.length !== x.args.length) throw new NotWorkedOut(it);
+  const args = x.args.map((a) => {
+    const v = a instanceof Param ? scope.params?.get(a) : a instanceof Expr || a instanceof Struct ? new Lazy(a, scope) : a;
+    if (v === undefined) throw new NotWorkedOut(it);
+    return waiting(v, made, reads);
+  });
+  const code = handedOver(fn, made);
+  reads.read(code);
+  const v = code.code(...args);
+  w.called++;
+  return v;
+}
+
 /** What is taken when first needed. Where it is answered as it was given, it goes back as that. */
 function waiting(v: V, made: Made, reads: Reads): object {
   const { working, holding } = made.world;
   const f = (): unknown => {
     const before = working.size;
+    const { called } = made.world;
     const x = taken(v, "any", made, reads);
-    if (working.size > 0 && (working.size !== before || pending(v) !== undefined)) hold();
+    if ((working.size > 0 && (working.size !== before || pending(v) !== undefined)) || made.world.called !== called) hold();
     return x;
   };
   const d = pending(v) !== undefined ? function* (): Generator<unknown, unknown, unknown> {
@@ -554,7 +616,7 @@ function workedNow(w: World, made: Made): void {
 /** What a call worked out is not kept in what the next may read: only what is told is. */
 function letGo(w: World): void {
   w.working.clear();
-  for (const { t, f, d } of w.holding) [t.v, t.f, t.d, t.stays] = [undefined, f, d, false];
+  for (const { t, f, d } of w.holding) [t.v, t.f, t.d, t.stays, t.looked] = [undefined, f, d, false, false];
   w.holding.length = 0;
 }
 
@@ -578,6 +640,7 @@ function takenNew(v0: V, v: V | undefined, kind: Kind, made: Made, reads: Reads)
     const it = unsettled(v0);
     // A constant is kept for all calls, also where this one comes to nothing, and so what it reads is the machine's to work out.
     if (it instanceof PutOff && it.call !== undefined && kind === "any" && made.world.lasting.n === 0) return workedOut(it, made, reads);
+    if (it !== undefined && kind === "any" && made.world.fuel.trying) return calledHere(it, made, reads);
     if (it !== undefined) throw new NotWorkedOut(it);
   }
   const fields = v instanceof Bits || v instanceof Struct || v instanceof Fn ? v.fields : undefined;
