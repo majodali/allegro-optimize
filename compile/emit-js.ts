@@ -251,8 +251,31 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     if (harmless(n, f) || (n.op === "bound" && held.has(n.binding))) return expr(n, "any", held);
     const at = ready(n, held, { left: 24 });
     closes = true;
-    const off = n.op === "bound" && n.binding.kind !== "float" ? `new Thunk(${(variables.add(n.binding), asked(n.binding))})` : `new Thunk(() => ${expr(n, "any", held)})`;
+    let off: string;
+    if (n.op === "bound") {
+      const b = (variables.add(n.binding), asked(n.binding));
+      off = n.binding.kind !== "float" ? `new Thunk(${b})` : `new Thunk((w) => w ? ${b} : ${expr(n, "any", held)})`;
+    } else {
+      const evaluated = expr(n, "any", held);
+      off = f.leftOf === undefined ? `new Thunk(() => ${evaluated})` : `new Thunk((w) => w ? ${leftBy(n, held)} : ${evaluated})`;
+    }
     return at === undefined ? off : `((q = ${at}) !== undefined ? q : ${off})`;
+  };
+
+  /** Code of what is left of an expression that is not evaluated, for the machine; or undefined where it cannot have it. */
+  const leftBy = (n: Node, held: Held): string => {
+    if (n.op === "constant") {
+      const part = n.func.source ?? n.func.asked;
+      return part === undefined ? "undefined" : `new Leave(lefts[${shared.left({ part })}], [])`;
+    }
+    const it = f.leftOf?.(n);
+    return it === undefined ? "undefined" : `new Leave(lefts[${shared.left(it.left)}], [${it.reads.map((a) => readBy(a, held)).join(", ")}])`;
+  };
+  /** What such a part reads: a value, or for a binding not worked out yet the function that evaluates it, which stands for it wherever it is read. */
+  const readBy = (a: Node, held: Held): string => {
+    if (a.op !== "bound" || held.has(a.binding)) return put(a, held);
+    variables.add(a.binding);
+    return asked(a.binding);
   };
 
   /** Code that gives a value of kind "any" where it is at hand, and undefined where it is not. It evaluates nothing that may run long or refuse. */
@@ -332,7 +355,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       later.set(b, "");
       closes = true;
       begun.add(b);
-      later.set(b, `    const b${b.id} = () => {\n      if (v${b.id} !== undefined) return v${b.id};\n${run(b.value, NONE, "      ", b)}      return v${b.id};\n    };\n`);
+      later.set(b, `    const b${b.id} = (${f.leftOf === undefined ? "" : "w"}) => {\n${f.leftOf === undefined ? "" : `      if (w) return v${b.id} !== undefined ? ${as(`v${b.id}`, b.kind, "any")} : ${leftBy(b.value, NONE)};\n`}      if (v${b.id} !== undefined) return v${b.id};\n${run(b.value, NONE, "      ", b)}      return v${b.id};\n    };\n`);
     }
     return `b${b.id}`;
   };
@@ -383,7 +406,8 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       const values = n.args.slice(0, n.reads).map((a) => {
         if (a.op !== "bound" || held.has(a.binding)) return put(a, held);
         variables.add(a.binding);
-        return `(v${a.binding.id} === undefined ? undefined : ${as(`v${a.binding.id}`, a.binding.kind, "any")})`;
+        // What was put off may read it too, and then both must have the same.
+        return later.has(a.binding) ? `b${a.binding.id}` : `(v${a.binding.id} === undefined ? undefined : ${as(`v${a.binding.id}`, a.binding.kind, "any")})`;
       });
       return `${pad}throw new Leave(lefts[${shared.left(n.left)}], [${values.join(", ")}]);\n`;
     }

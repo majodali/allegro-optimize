@@ -122,6 +122,8 @@ interface World {
   /** The claims counted, numbered, and how often each held in the call now answered. */
   readonly claims: Symbols;
   readonly tally: Map<number, number>;
+  /** True once something in its answer goes back put off. */
+  off: boolean;
   /** The steps left to the call now answered. */
   readonly fuel: Fuel;
   readonly runtimes: Partial<Record<Mode, Runtime>>;
@@ -141,7 +143,7 @@ export const INSTANCES = 4;
 const worlds = new WeakMap<Kernel, World>();
 const worldOf = (k: Kernel): World => {
   let w = worlds.get(k);
-  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
+  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
   return w;
 };
 const isPrimitive = (v: unknown): v is Prim | KernelPrim => v instanceof Prim || v instanceof KernelPrim;
@@ -457,13 +459,15 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct }
+interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it. */ readonly off?: Map<Evaluates, V> }
+/** What evaluates a value that is put off. Asked with true it evaluates nothing, and tells what is left (Leave), or its value, or what else evaluates it. */
+type Evaluates = (left?: true) => unknown;
 /** Keeps what was answered, for when it is handed over. Not where an entry was handed over: this call alone knows what that rests on. */
 function keep(s: Struct, x: object, entries: readonly unknown[], made: Made): void {
   const reads = new Reads(true, true);
   const all = keptIn(made);
   for (const e of entries) {
-    if (e instanceof made.Thunk && (e as { from?: V }).from !== undefined) return;
+    if (e instanceof made.Thunk && ((e as { from?: V }).from !== undefined || (e as { v?: unknown }).v === undefined)) return;
     const v = made.F(e);
     if (v instanceof made.Code) reads.read(v);
     else if (v instanceof made.Structure) {
@@ -480,9 +484,37 @@ function entryGiven(to: Asked, e: unknown, made: Made): V {
     const { from, v } = e as { from?: V; v?: unknown };
     // To a host, what was handed over without fields goes back worked out, as all else does.
     if (from !== undefined && (to.structure !== undefined || made.fields)) return from;
-    if (to.structure !== undefined && v === undefined) throw PUT_OFF;
+    if (to.structure !== undefined && v === undefined) return putOff(to, (e as unknown as { f: Evaluates }).f, made);
   }
   return given(to, made.F(e), "any", made) as unknown as V;
+}
+/** A value that is put off, for the machine to work out when it needs it: once, whoever else reads it. */
+function putOff(to: Asked, f: Evaluates, made: Made): V {
+  const off = to.off as Map<Evaluates, V>;
+  const had = off.get(f);
+  if (had !== undefined) return had;
+  const x = f(true);
+  if (x === undefined) throw PUT_OFF;
+  if (typeof x === "function") return putOff(to, x as Evaluates, made);
+  if (!(x instanceof Leave)) return entryGiven(to, x, made);
+  if (x.left.scope === undefined) return x.left.part as V;
+  // It may be read by what it reads: a function of the block it stands in.
+  const it = new Lazy(x.left.part as V, NOWHERE);
+  off.set(f, it);
+  made.world.off = true;
+  it.scope = scopeOf(to, x, made);
+  return it;
+}
+/** The scope of what is left, with what it reads. A claim in it rests on what the values it reads do. */
+function scopeOf(to: Asked, { left, values }: Leave, made: Made): ScopeV {
+  const rests = groundsOf(made);
+  if (rests === undefined) throw WEAKER;
+  return left.scope?.(values.map((x) => {
+    if (x === undefined) return undefined;
+    // What evaluates a name may have done so: then it gives a value, which rests on what this call read as any other does.
+    const v = typeof x === "function" ? putOff(to, x as Evaluates, made) : entryGiven(to, x, made);
+    return rests.length === 0 || (v instanceof Lazy && !v.done) || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
+  })) as ScopeV;
 }
 /** What compiled code answers, as a value of the kernel. */
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
@@ -552,7 +584,7 @@ const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0, leaving = false
 const MAY_REST = "it may rest on an assumption, a sample or a limit";
 /** Why a call was left to the machine that may well be answered with less room taken: its own calls, later. */
 export const TOO_DEEP = "the host's stack ran out";
-type Outcome<T> = { readonly value: T; readonly by: Mode; readonly steps: number } | { readonly needs: Lazy } | { readonly why: string } | { readonly spent: true; readonly by: Mode };
+type Outcome<T> = { readonly value: T; readonly by: Mode; readonly steps: number; /** True where something in it goes back put off. */ readonly off: boolean } | { readonly needs: Lazy } | { readonly why: string } | { readonly spent: true; readonly by: Mode };
 /**
  * Runs a version in each way of holding an integer it takes, and the one for fields where a value carries some.
  * Each run may take this many steps. Those of a run that answers nothing are only told to the machine.
@@ -565,6 +597,7 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
       const made = version.in(mode);
       // What an earlier run came to that was not answered is nothing's.
       w.tally.clear();
+      w.off = false;
       made.reads.clear();
       w.fuel.start(steps);
       const value = run(made, version.funcs);
@@ -572,7 +605,7 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
         w.lent.wasted(w.fuel.used);
         return { why: MAY_REST };
       }
-      return { value, by: mode, steps: w.fuel.used };
+      return { value, by: mode, steps: w.fuel.used, off: w.off };
     } catch (e) {
       if (e === SPENT) return { spent: true, by: mode };
       w.lent?.wasted(w.fuel.used);
@@ -649,24 +682,16 @@ export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: re
   const versions = shared?.versions ?? versionsOf(w, fn, true, 0, true);
   const first = versions(false);
   if (typeof first === "string") return first;
-  const to: Asked = { k, structure: lent.structure };
   const codeIn = (m: Made): CodeValue["code"] => (shared === undefined ? m.value : m.closed(...shared.own.map((v) => waiting(v, m, m.reads)))).code;
   // The machine has counted the call itself, so entering the function is free.
   return (args, steps) => answered(w, versions, steps + 1, (m) => {
+    const to: Asked = { k, structure: lent.structure, off: new Map() };
     let x: unknown;
     try {
       x = codeIn(m)(...args.map((a) => waiting(a, m, m.reads)));
     } catch (e) {
       if (!(e instanceof Leave)) throw e;
-            const rests = groundsOf(m);
-      if (rests === undefined) throw WEAKER;
-      // A claim in what is left rests on what the values it reads do.
-      const values = e.values.map((x) => {
-        if (x === undefined) return undefined;
-        const v = entryGiven(to, x, m);
-        return rests.length === 0 || (x instanceof m.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
-      });
-      return new Remaining(e.left.part as V, e.left.scope(values) as ScopeV);
+      return new Remaining(e.left.part as V, scopeOf(to, e, m));
     }
     return given(to, x, "any", m) as unknown as V;
   });

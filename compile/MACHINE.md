@@ -34,9 +34,10 @@ One place: `machine-evaluation.ts`, where a call of a composed function opens it
    - What that misses, the machine stops at the effect or the wait, and evaluates the call itself. This
      repeats work, and did so for whole programs before there was a look first: a line
      `output.write(show(...))` is itself an argument, and was worked out twice.
-3. **An answer with an entry that is still put off, and was made there, goes to the machine.** The entry may never
-   end, or be refuted: `box(n) => {a: n, b: spin(n)}` hung. Later it could go back still put off. That needs a
-   way to fall back after the answer was given.
+3. **An entry that is still put off, and was made there, goes back put off** (2026-12-28). It may never
+   end, or be refuted: in `box(n) => {a: n, b: spin(n)}`, working out `b` hung. It goes back as it was written, in a scope that holds what it reads,
+   and the machine works it out if anything needs it. So there is nothing to fall back from. Details are in `EFFECTS.md`, "Values still put off".
+   Before, the machine evaluated the whole call. It still does where the part reads what its function does not have at hand.
    **What may perform an effect is not answered but given back**, for the machine to go on with (2026-12-28, `EFFECTS.md`).
 4. **What was handed in goes back as the same value**, still put off if it was. Without this, halving was no
    faster than on the machine.
@@ -68,6 +69,8 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
    them comes to nothing. They are not started again.
 6. **A call starts again only while that pays:** while the steps done for nothing in it are no more than 200, and 8 times those of its last start. An endless
    stream restarted 600 times before.
+   A call that takes fewer than 3 steps and gives back something put off counts as one that comes to nothing (rule 3): the machine does so little sooner
+   itself. Without this an endless stream of 3,000 terms took 72 to 75 ms, and 59 to 63 ms before such answers were given.
 7. **Compiling is paid for by calls** (2026-12-28). A function costs the size of all it reaches, as that is compiled with it: about 8 to 12
    microseconds for each part, whatever the program. The kernel starts with a credit of 3,000 and earns 2 for each call the machine
    asks about, which takes 11 to 37 microseconds there. What cannot be paid for is the machine's, and is looked at again once the

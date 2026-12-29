@@ -432,11 +432,16 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     inlined.push(n);
     return n;
   };
+  /** What each expression was written as, and where. */
+  const origin = new Map<Node, readonly [V, Env | undefined]>();
   const node = (v0: V, env: Env | undefined, f: Func): Node => {
     if (++nodes > LARGEST) throw new Unsupported("it is too large");
     if (++depth > 1_000) throw new Unsupported("it is nested too deep");
     try {
-      return nodeOf(value(v0), env, f);
+      const v = value(v0);
+      const n = nodeOf(v, env, f);
+      if (counting && n.op !== "constant") origin.set(n, [v, env]);
+      return n;
     } finally {
       depth--;
     }
@@ -769,11 +774,16 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     return firstOf(v, headOf(v, env), env, 3).flatMap((a) => before(a, env, f));
   };
   const isClaim = (v: V): v is Expr => v instanceof Expr && v.args.length === 1 && value(v.fn) instanceof KernelPrim && (value(v.fn) as KernelPrim).name === "claim";
+  /** A part of a function as the machine is to evaluate it, in place of the function's value. `took` and `needed`: as below, and what is evaluated before it performs anything. */
+  const restOf = (v: V, env: Env | undefined, f: Func, took?: Param, needed = before(v, env, f)): Node => {
+    const { left, reads } = partLeft(v, env, f, false, took) as { left: Left; reads: Node[] };
+    return { op: "rest", left, reads: reads.length, args: [...reads, ...needed] };
+  };
   /**
    * A part left to the machine, which evaluates it as written, in a scope that holds what it reads. `took`: a parameter in it that
-   * stands for true. `needed`: what is evaluated before it performs anything.
+   * stands for true. `late`: every function is lowered, and it takes only what its function reads as it is: undefined where that is not all.
    */
-  const restOf = (v: V, env: Env | undefined, f: Func, took?: Param, needed = before(v, env, f)): Node => {
+  const partLeft = (v: V, env: Env | undefined, f: Func, late: boolean, took?: Param): { readonly left: Left; readonly reads: Node[] } | undefined => {
     type Level = Env & object;
     /** What is read of each place around it, and where among the values each is. */
     const params = new Map<Level, Map<Param, number>>();
@@ -790,6 +800,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       }
       throw new Unsupported("what is left of it reads what is not in it");
     };
+    const isRead = (owner: Func, from: number | Binding): boolean => !late || owner === f || f.captures.some((c) => c.owner === owner && c.from === from);
     for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
       const [part, at] = next;
       for (const x of open(part)) {
@@ -798,16 +809,20 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
         if ("params" in e) {
           const own = params.get(e) ?? new Map<Param, number>();
           params.set(e, own);
-          if (!own.has(x as Param)) own.set(x as Param, reads.push(f.reads({ owner: e.func, from: e.params.indexOf(x as Param) })) - 1);
+          if (own.has(x as Param)) continue;
+          const from = e.params.indexOf(x as Param);
+          if (!isRead(e.func, from)) return undefined;
+          own.set(x as Param, reads.push(f.reads({ owner: e.func, from })) - 1);
         } else if ("names" in e) {
           const own = names.get(e) ?? new Map<Sym, number | undefined>();
           names.set(e, own);
           if (own.has(x as Sym)) continue;
           const [n, written] = [e.names.get(x as Sym) as Named, e.written.get(x as Sym) as V];
-          const known = n instanceof Binding && !performs(written, e);
+          const known = n instanceof Binding && (late ? n.value !== undefined : !performs(written, e));
+          if (known && !isRead(n.owner, n)) return undefined;
           own.set(x as Sym, known ? reads.push(f.reads({ owner: n.owner, from: worked(n) })) - 1 : undefined);
-          // One that is not worked out by then is bound as it is written.
-          if (!known || n.owner === f) toRead.push([written, e]);
+          // One that may not be worked out by then is bound as it is written.
+          if (!known || (!late && n.owner === f)) toRead.push([written, e]);
         }
       }
     }
@@ -834,8 +849,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       const s = scopeIn(env, values, new Map());
       return took === undefined ? s : new ScopeV(s, new Map([...(s.params ?? []), [took, values[taken as number] as V]]));
     };
-    const left: Left = { part: v, scope: scope as Left["scope"] };
-    return { op: "rest", left, reads: reads.length, args: [...reads, ...needed] };
+    return { left: { part: v, scope: scope as Left["scope"] }, reads };
   };
 
   funcOf(root, undefined, "root").asValue ||= handed;
@@ -856,7 +870,18 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     }
   }
   if (counting) settleClaims(funcs, inlined);
-  for (const f of funcs) f.fields = fields;
+  for (const f of funcs) {
+    f.fields = fields;
+    if (counting) f.leftOf = (n) => {
+      const from = origin.get(n);
+      try {
+        return from && partLeft(...from, f, true);
+      } catch (e) {
+        if (e instanceof Unsupported) return undefined;
+        throw e;
+      }
+    };
+  }
   rests.forEach((r) => funcs[0].rests.add(r));
   infer(funcs);
   return funcs;

@@ -198,6 +198,10 @@ Effects given back (`effects.test.ts`, `EFFECTS.md`): of 39 faults, 25 are caugh
 compiler refuse a function, or compile one in vain. Seven are safeguards, or change nothing that is told: one is checked a second time, and three are about claims that specializing
 left to wait, for which no program was found. About 900 more programs that write, made at random, agreed with both kernels.
 
+Values given back put off (`off.test.ts`, `EFFECTS.md`): of 23 faults, 18 are caught, five of them by tests added for it. Of the other five, three take away safeguards or change nothing, one is
+checked a second time, and one only makes compiled code be left alone more often. Before that a program made at random found a mistake: a claim that did not name all it rests on. After it
+was mended, about 1,300 more such programs agreed on lines, ends and claims.
+
 ## Measured
 
 `npm run bench`, 2026-12-20, Node 22, with nothing beside it: the second of two runs, which agree

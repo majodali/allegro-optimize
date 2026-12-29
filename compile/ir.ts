@@ -57,10 +57,10 @@ export type Node =
   /** What is refuted whatever it is given. */
   | { readonly op: "refuse" };
 
-/** A part of a body for the machine to evaluate: `part` in the scope made of the values it reads. One is undefined where it is not worked out, and need not be. */
+/** A part of a body for the machine to evaluate: `part` in the scope made of the values it reads. One is undefined where it is bound as it was written. Without a scope it reads nothing. */
 export interface Left {
   readonly part: object;
-  scope(values: readonly unknown[]): object;
+  readonly scope?: (values: readonly unknown[]) => object;
 }
 
 /** A name of a block bound to a value. It is evaluated when first needed, at most once. */
@@ -98,6 +98,8 @@ export class Func {
   asked: object | undefined = undefined;
   /** For a constant: true where it is evaluated at each use. */
   each = false;
+  /** For an expression of this function that nothing may need: that part as written, and what it reads. Undefined where the machine is not to have it. */
+  leftOf: ((n: Node) => { readonly left: Left; readonly reads: readonly Node[] } | undefined) | undefined = undefined;
   /** What an answer worked out by this function may rest on, but for what it is given. */
   readonly rests = new Set<object>();
   constructor(readonly id: number, readonly name: string, readonly arity: number, /** True for a constant. */ readonly constant: boolean) {

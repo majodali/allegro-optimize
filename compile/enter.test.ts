@@ -34,9 +34,12 @@ test("the speed programs are answered by compiled code, and no work is done twic
   assert.ok(squares.left["the host's stack ran out"] <= 40 && squares.share < 0.5, `${squares.share}`);
 });
 
+/** Why a call is left whose answer holds a function made in compiled code: these tests use one as a call that comes to nothing. */
+const NOT_TAKEN = "it refuses, or was given what compiled code does not take";
+
 test("what nothing reads is not worked out", async () => {
   const entry = await same(program("spin(n) => spin(n + 1)\nbox(n) => {a: n, b: spin(n)}\noutput.write(int.text(box(1).a))"));
-  assert.deepEqual([entry.lines, entry.left["its answer has an entry put off"]], [["1"], 1]);
+  assert.deepEqual([entry.lines, entry.left["its answer has an entry put off"], entry.answered], [["1"], undefined, 1]);
   const argument = await same(program("spin(n) => spin(n + 1)\nfirst(a, b) => a + 1\noutput.write(int.text(first(1, spin(1))))"));
   assert.deepEqual([argument.lines, argument.answered], [["2"], 1]);
   const refuted = await same(program("box(n) => {a: n, b: n / 0}\nfirst(a, b) => a\noutput.write(int.text(first(box(7).a, 1 / 0)))"));
@@ -193,7 +196,7 @@ test("long texts and lists that are copied cost steps, and no more than on the m
 
 test("steps that came to nothing are forgotten when the next evaluation begins", () => {
   const k = kernelOf("compiled");
-  const m = exported(k, "sum(i, n) => if i == n then i else sum(i + 1, n)\nspin(n) => spin(n + 1)\nexport lost(n) => if sum(1, n) > 0 then {a: n, b: spin(n)} else {}\nexport f(n) => sum(1, n)\n");
+  const m = exported(k, "sum(i, n) => if i == n then i else sum(i + 1, n)\nspin(n) => spin(n + 1)\nexport lost(n) => if sum(1, n) > 0 then {a: n, b: (x) => x + n} else {}\nexport f(n) => sum(1, n)\n");
   const call = (name: string) => k.evaluate(k.expression(m.get(name)!, [value(k, 1_000n)]), { steps: 1_500 });
   call("lost");
   call("lost");
@@ -202,8 +205,8 @@ test("steps that came to nothing are forgotten when the next evaluation begins",
 });
 
 test("work that comes to nothing is not charged, and is no more than the budget", async () => {
-  // Each call goes round a hundred times, and then gives an entry put off, which is the machine's.
-  const text = program(`${SAY}sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nbox(n) => if sum(1, 100, 0) > 0 then {a: n, b: spin(n)} else {a: 0, b: 0}\nspin(n) => spin(n + 1)\nsay(box(1).a)\nsay(box(2).a)\nsay(box(3).a)`);
+  // Each call goes round a hundred times, and then gives a function made in it, which is the machine's.
+  const text = program(`${SAY}sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nbox(n) => if sum(1, 100, 0) > 0 then {a: n, b: (x) => x + n} else {a: 0, b: 0}\nsay(box(1).a)\nsay(box(2).a)\nsay(box(3).a)`);
   const free = await ran(text, "compiled");
   assert.ok((await ran(text, "machine")).steps > free.steps);
   assert.equal(free.entered!.left["no steps are left to it"], undefined);
@@ -299,12 +302,15 @@ test("when a function is compiled, tried, and left alone for a while", async () 
   // It calls one that does.
   assert.equal((await kernel(`f(n) => g(n) + 1\ng(n) => if n < 1 then 0 else g(n - 1)\n${calls(1)}`)).answered, 1);
   // Calls that come to nothing are tried ever less often. An answer ends that.
-  const box = "f(n) => if n >= 0 then {a: n, b: spin(n)} else {a: n, b: 0}\nspin(n) => spin(n + 1)\n";
+  const box = "f(n) => if n >= 0 then {a: n, b: (x) => spin(x + n)} else {a: n, b: 0}\nspin(n) => spin(n + 1)\n";
   const never = await kernel(`${box}${Array.from({ length: 64 }, (_, i) => `claim(f(${i}).a >= 0)`).join("\n")}`);
-  assert.deepEqual([never.left["its answer has an entry put off"], never.answered], [6, 0]);
+  assert.deepEqual([never.left[NOT_TAKEN], never.answered], [6, 0]);
   const some = await kernel(`${box}${Array.from({ length: 12 }, (_, i) => `claim(f(${i === 5 ? -1 : i}).a > 0 - 9)`).join("\n")}`);
   // At 0, 2 and 5, which is answered, and then at 6, 8 and 11.
-  assert.deepEqual([some.left["its answer has an entry put off"], some.answered], [5, 1]);
+  assert.deepEqual([some.left[NOT_TAKEN], some.answered], [5, 1]);
+  // Nor is one that does next to nothing before it puts the rest off, as each call of an endless stream: the machine does that sooner.
+  const stream = await kernel("from(n) => {head: n, tail: from(n + 1)}\nat(s, i) => if i == 0 then s.head else at(s.tail, i - 1)\nsay(at(from(1), 500))", 0);
+  assert.ok(stream.lines[0] === "501" && stream.answered > 0 && stream.answered < 30, JSON.stringify(stream));
   // A large function is compiled once calls have paid for it: not for one short run, but in the midst of a long one.
   const large = (name: string, helpers: number): string => [
     ...Array.from({ length: helpers }, (_, i) => `${name}${i}(n) => ${Array.from({ length: 20 }, (_, j) => `n * ${i + j}`).join(" + ")}`),
@@ -326,8 +332,8 @@ test("when a function is compiled, tried, and left alone for a while", async () 
   const deep = await kernel("sum(n) => if n == 0 then 0 else n + sum(n - 1)\nsay(sum(30000))");
   assert.deepEqual([deep.lines, deep.answered >= 1, deep.asked < 29_000], [["450015000"], true, true]);
   // All of these are open at once when the first comes to nothing: the others are not started again.
-  const open = await kernel("pair(a, b) => if b.n >= 0 then {l: [spin(a)], n: b.n + 1} else b\nspin(n) => spin(n + 1)\ngo(i) => if i == 0 then {n: 0} else pair(i, go(i - 1))\nsay(go(500).n)", 0);
-  assert.ok((open.left["its answer has an entry put off"] ?? 0) < 30, JSON.stringify(open.left));
+  const open = await kernel("pair(a, b) => if b.n >= 0 then {l: [(x) => x + a], n: b.n + 1} else b\ngo(i) => if i == 0 then {n: 0} else pair(i, go(i - 1))\nsay(go(500).n)", 0);
+  assert.ok(open.left[NOT_TAKEN] > 0 && open.left[NOT_TAKEN] < 30, JSON.stringify(open.left));
 });
 
 test("effects keep the order the machine gives them", async () => {
@@ -604,9 +610,11 @@ test("compiled code takes over a call that is open on the machine", async () => 
   // What the call was given, and the machine was working out when it was taken over, is worked out all the same.
   const given = await same(program(`${SAY}${count}both(a, b, n) => if n == 0 then a + b else both(a, b, n - 1)\nx = count(120)\nsay(both(x, count(90), 50))\nsay(x)`));
   assert.deepEqual(given.lines, ["210", "120"]);
-  // An answer that comes to nothing is tried a few times, and no more: the entry b never ends.
-  const never = await ran(program(`${SAY}spin(n) => spin(n + 1)\nbox(n, i) => if i == 0 then {a: n, b: spin(n)} else box(n + 1, i - 1)\nsay(box(1, 2000).a)`), "late");
+  // An answer that comes to nothing is tried a few times, and no more. One with an entry that never ends is an answer.
+  const box = (b: string) => ran(program(`${SAY}spin(n) => spin(n + 1)\nbox(n, i) => if i == 0 then {a: n, b: ${b}} else box(n + 1, i - 1)\nsay(box(1, 2000).a)`), "late");
+  const [never, putOff] = [await box("(x) => x + n"), await box("spin(n)")];
   assert.deepEqual([never.did.lines, never.entered!.takenOver], [["2001"], 0]);
+  assert.deepEqual([putOff.did.lines, putOff.entered!.takenOver], [["2001"], 1]);
 });
 
 test("a long loop on the machine does not keep what its first turn was given", async () => {

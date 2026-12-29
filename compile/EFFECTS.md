@@ -1,6 +1,6 @@
 # Effects and compiled code
 
-**Status, 2026-12-28: steps 1 to 3 are built**, as the user decided that day ("Decided", at the end). Step 4 is not. What was measured is under "What it brings".
+**Status, 2026-12-28: all four steps are built**, as the user decided that day ("Decided", at the end). What was measured is under "What it brings" and "Values still put off".
 
 ## Aim
 
@@ -21,8 +21,8 @@ Measured on a cloud computer through the launcher, median of three runs after on
 - **Where the pure work stands in a function of its own, nothing is missing.** What `PLAN.md` says comes first, the machine
   performing effects and calling compiled pure parts between them, is what happens now.
 - **What is missing is the pure part inside a function that also writes**: the second row.
-- **Splitting it by hand does not help today.** The pure part then gives a structure with an entry nothing has read,
-  which goes to the machine (`MACHINE.md`, rule 3; item 1 of what `CLAUDE.md` proposes).
+- **Splitting it by hand did not help then.** The pure part gives a structure with an entry nothing has read,
+  which went to the machine. Since step 4 it is answered.
 - **`m4` gains nothing from effects.** Of the 1.5 s `types.alg` takes, the machine evaluates for 15 ms; for `logical.alg` it is 14 ms of
   2.6 s. The rest is reading the program and making modules. Compiled code made that part slower: 216 and 147 ms, mostly
   compiling. Since 2026-12-28 it compiles less there (`MACHINE.md`, "When to compile and enter", rule 7).
@@ -90,11 +90,39 @@ Whole programs of 4,000 turns, compiled against the machine, median of nine runs
    `then` performs nothing where its first part does not, and is gone past there.
 3. **An effect is a barrier.** What is needed only after it is not worked out before it. What the effect itself surely needs is: `output.write(int.text(a))` needs `a`.
 4. **Values put in.** What was handed over goes back as it was. What was worked out goes in as its value, with what it rests on, since claims in the
-   rest may read it. A name of a block that is not worked out by then is bound as it was written. If anything else is made in compiled code and
-   still put off, the machine evaluates the call: nothing was performed yet.
+   rest may read it. A name of a block that may perform is bound as it was written. Anything else made in compiled code and
+   still put off goes in put off (below).
 5. **Claims and steps** of the pure part are told to the machine as for any answer. Those of the rest are counted by the machine.
 6. **When to enter.** A call that takes fewer than 3 steps before the rest is given back is as one that comes to nothing: the function is left alone
    for a while. With 8, loops that write at each 2nd to 7th turn lost what they gain with 3. A function that comes to an effect before anything else is not compiled.
+
+## Values still put off
+
+What compiled code has put off, and nothing has read, is given back so: in the entries of an answer, in what a field holds, and in the values a
+rest reads. `partLeft` in `lower.ts` finds what a part reads, and `putOff` in `index.ts` makes the kernel's value.
+
+1. **It goes back as written**, in a scope with what it reads, and the machine evaluates it if anything needs it. Calls in it are entered as any others.
+2. **Once for all that read it.** A name that two parts read goes into both as one value. So it is worked out once, and its claims are counted once.
+3. **What was worked out by then goes in as its value, with what it rests on.** That holds for a name too, whoever worked it out. Leaving that out gave right answers and lines, but a
+   claim that did not name all it rests on. A program made at random showed it.
+4. **Nothing is added to a function for this.** A part may read what its function has anyway. Where that is not enough, the machine evaluates the call, as before.
+5. **Very short calls are left alone** (`MACHINE.md`, "When to compile and enter", rule 6).
+
+A function made in compiled code still sends the call to the machine, also where it stands in such a value.
+
+Whole programs, compiled against the machine, medians of 7 runs (3 for the first), on one quiet computer (2026-12-28). Less than 1 is faster.
+
+| Program | Before step 4 | With it |
+|---|---|---|
+| the loop split off by hand, 20,000 turns, a line at each 1,000th | 1.00 | 0.62 |
+| 4,000 structures of three entries, one of them read | 1.14 to 1.19 | 0.64 to 0.67 |
+| a list as the state of a loop that writes now and then, 200 turns | 1.35 | 0.83 to 0.98 |
+| a stream read by a loop that writes at each turn | 0.10 | 0.09 |
+
+- **The loop split by hand gains less than it could.** Its sum is handed over as `r.acc`, not worked out yet, so 1,000 additions pile up as values put off, and the machine
+  works them out at the line. Where the loop also needs the sum at each turn it takes 0.05, with step 4 or without. This is the trouble with work done early
+  (item 2 of what `CLAUDE.md` proposes).
+- `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now
 
@@ -108,13 +136,16 @@ Whole programs of 4,000 turns, compiled against the machine, median of nine runs
 1. **Done:** the rest of a body given back, where the function is a plain loop.
 2. **Done:** blocks with names, `then`, waits. A function handed over that performs still sends the whole call to the machine.
 3. **Done:** when to enter, measured.
-4. **Not begun:** values still put off, given back as such. This also answers rule 3 of `MACHINE.md`, and so the row "split off by hand".
+4. **Done:** values still put off, given back as such. This also answers rule 3 of `MACHINE.md`, and so the row "split off by hand".
 
 ## What is checked
 
 `effects.test.ts`: lines, ends, claims and steps are compared with the machine, with a budget too, and with calls taken over while open. Endless
 sums and refutations stand after a line, for rule 3. 120 programs made at random write in every place where that may be written, and give the same lines on
 the reference kernel. The faults planted are in `README.md`.
+
+`off.test.ts` does the same for what goes back put off: names shared by several parts, or that read themselves through a function, loops, functions made at a run, and entries that
+refuse or never end. Its 100 random programs build structures of what they do not work out. One that does not end is stopped, and what it wrote is compared.
 
 A program may take a step more than on the machine where compiled code asks for an argument that is not read there first. That was so before.
 

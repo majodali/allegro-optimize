@@ -42,7 +42,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 133 of 133 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 140 of 140 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -55,16 +55,17 @@ written (`compile/instances.ts`). Compiling is paid for by calls, and a call ope
 paid for (`compile/MACHINE.md`, "When to compile and enter").
 
 Effects stay the machine's. A function that may perform one is compiled up to it, and gives back what is left of its body for the machine to go on with
-(`compile/EFFECTS.md`, steps 1 to 3). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
+(`compile/EFFECTS.md`). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
+
+What compiled code has put off, and nothing has read, goes back put off, for the machine to work out if anything needs it (`compile/EFFECTS.md`, "Values still put off").
 
 **Proposed next, not yet agreed:**
 
-1. An entry of an answer that nothing has read, given back still put off.
-2. A function made in compiled code given back in an answer. It goes to the machine now.
-3. Effects, step 4 of `compile/EFFECTS.md`: what is still put off, given back as such. This is also item 1.
-4. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads
+1. A function made in compiled code given back in an answer. It goes to the machine now.
+2. An argument that only reads an entry already worked out (`r.acc`) counts as not at hand, so a sum made of it piles up as values put off, which the machine then works out
+   (`compile/EFFECTS.md`, "Values still put off"). And work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads
    one around it. In a long fold its calls still pile up, until the machine takes over.
-5. Later: deep recursion, and the Wasm decision (step 5 of the plan).
+3. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**
 

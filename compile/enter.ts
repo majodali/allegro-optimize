@@ -27,7 +27,7 @@ const AFTER = 8;
  */
 const CREDIT = 3000;
 const EARNED = 2;
-/** Where a call takes fewer steps than this before the rest of it is given back, it is as one that comes to nothing. */
+/** Where a call takes fewer steps than this before the rest of it, or a part of its answer, is given back for the machine to work out, it is as one that comes to nothing. */
 const FEW = 3;
 /** So often a call open on the machine is tried, each time after twice as many calls. */
 const TRIED = 6;
@@ -356,7 +356,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       entered.answered++;
       if (r.value instanceof Remaining) entered.parted++;
       // Where little comes before what the machine goes on with, it does that sooner itself.
-      if (r.value instanceof Remaining && r.steps < FEW) failed();
+      if (r.steps < FEW && (r.off || r.value instanceof Remaining)) failed();
       else it.pause = 0;
       return r.value;
     }
