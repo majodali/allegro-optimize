@@ -130,10 +130,10 @@ class Shared {
   }
 }
 
-/** A function as a value: whoever calls it hands over values of any kind, or what evaluates them. */
-function codeOf(f: Func, captured: readonly string[], now?: string): string {
+/** A function as a value: whoever calls it hands over values of any kind, or what evaluates them. `left`: itself as written, for the machine. */
+function codeOf(f: Func, captured: readonly string[], now?: string, left?: string): string {
   const { own, args } = entered(f);
-  return `new Code((${own.join(", ")}) => ${as(`f${f.id}(${[...args, ...captured].join(", ")})`, f.result, "any")}, ${f.arity}${now === undefined ? "" : `, (${own.map((_, i) => `a${i}`).join(", ")}) => ${now}`})`;
+  return `new Code((${own.join(", ")}) => ${as(`f${f.id}(${[...args, ...captured].join(", ")})`, f.result, "any")}, ${f.arity}${now === undefined ? (left === undefined ? "" : ", undefined") : `, (${own.map((_, i) => `a${i}`).join(", ")}) => ${now}`}${left === undefined ? "" : `, () => ${left}`})`;
 }
 /** The same for a function that is given its last parameters, so many, when it is made a value. */
 function closedOver(f: Func, last: number, now?: string): string {
@@ -177,7 +177,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       case "text": return to(quoted(n.bytes), "text");
       case "truth": return to(String(n.value), "bool");
       case "symbol": return to(`k${shared.symbol(n.symbol)}`, "any");
-      case "function": return to(n.args.length === 0 ? `m${n.func.id}` : made(n.func, n.args.map((a, i) => handed(n.func, n.func.arity + i, a, held))), "any");
+      case "function": return to(n.args.length === 0 ? `m${n.func.id}` : made(n, n.args.map((a, i) => handed(n.func, n.func.arity + i, a, held)), held), "any");
       case "constant": return to(`h${n.func.id}()`, "any");
       case "structure": {
         const args = n.args.map((a) => put(a, held)).join(", ");
@@ -238,9 +238,9 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     }
   };
   /** A function as a value. What it reads of this one is read when it is called. */
-  const made = (g: Func, captured: readonly string[]): string => {
+  const made = (n: Node & { readonly func: Func }, captured: readonly string[], held: Held): string => {
     closes = true;
-    return codeOf(g, captured);
+    return codeOf(n.func, captured, undefined, f.leftOf === undefined ? undefined : leftBy(n, held));
   };
   const handed = (callee: Func, i: number, a: Node, held: Held): string => (callee.lazy.has(i) ? put(a, held) : expr(a, callee.params[i], held));
 
@@ -440,7 +440,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       : f.each ? [`let c${f.id};\nfunction h${f.id}() { return f${f.id}(); }`]
       : f.constant ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = ${f.source !== undefined ? `from(f${f.id}(), sources[${f.id}])` : `f${f.id}()`}); }`]
       : []),
-    ...(f.asValue && f.captures.length === 0 ? [`const m${f.id} = ${codeOf(f, [], now)};`] : []),
+    ...(f.asValue && f.captures.length === 0 ? [`const m${f.id} = ${codeOf(f, [], now, f.itself && `new Leave(lefts[${shared.left(f.itself)}], [])`)};`] : []),
   ].join("\n");
 }
 

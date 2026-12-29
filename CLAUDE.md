@@ -38,11 +38,11 @@ Node 22, after `npm ci`.
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
 
-## Where it stands (2026-12-28)
+## Where it stands (2026-12-29)
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 143 of 143 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 161 of 161 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -57,11 +57,11 @@ paid for (`compile/MACHINE.md`, "When to compile and enter").
 Effects stay the machine's. A function that may perform one is compiled up to it, and gives back what is left of its body for the machine to go on with
 (`compile/EFFECTS.md`). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
 
-What compiled code has put off, and nothing has read, goes back put off, for the machine to work out if anything needs it (`compile/EFFECTS.md`, "Values still put off").
+What compiled code has put off, and nothing has read, goes back put off, for the machine to work out if anything needs it (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code.
 
 **Proposed next, not yet agreed:**
 
-1. A function made in compiled code given back in an answer. It goes to the machine now.
+1. A structure as the state of a loop, with an entry that is read only at the end: it piles up until the host's stack runs out, and takes about 1.5 times the machine's time (`compile/EFFECTS.md`, "Values still put off").
 2. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads one around it. In a long fold its calls still pile
    up, until the machine takes over.
 3. Later: deep recursion, and the Wasm decision (step 5 of the plan).

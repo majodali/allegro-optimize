@@ -100,6 +100,8 @@ export class Func {
   each = false;
   /** For an expression of this function that nothing may need: that part as written, and what it reads. Undefined where the machine is not to have it. */
   leftOf: ((n: Node) => { readonly left: Left; readonly reads: readonly Node[] } | undefined) | undefined = undefined;
+  /** For a function used as a value that reads nothing of those around it: itself as written, for the machine. */
+  itself: Left | undefined = undefined;
   /** What an answer worked out by this function may rest on, but for what it is given. */
   readonly rests = new Set<object>();
   constructor(readonly id: number, readonly name: string, readonly arity: number, /** True for a constant. */ readonly constant: boolean) {

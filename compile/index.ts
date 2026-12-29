@@ -95,7 +95,7 @@ export const HANDED = "what it was handed is not compiled: ";
 
 interface Carried { readonly value: unknown; readonly name: Sym; readonly held: unknown; readonly rest: Carried | undefined; from: V | undefined }
 
-interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** What it was compiled to, where it was handed over. */ made?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
+interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** For one made in compiled code: itself as written, with what it reads. */ readonly left?: () => unknown; /** What it was compiled to, where it was handed over. */ made?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
 /** The keys of a table, which others may share: its own are the first of them. */
 interface Keys { readonly names: string[]; readonly keys: Sym[] }
 /** The runtime (runtime-js.ts): the classes values are held in, and what reads them. */
@@ -524,7 +524,7 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it. */ readonly off?: Map<Evaluates, V> }
+interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V> }
 /** What evaluates a value that is put off. Asked with true it evaluates nothing, and tells what is left (Leave), or its value, or what else evaluates it. */
 type Evaluates = (left?: true) => unknown;
 /** Keeps what was answered, for when it is handed over. Not where an entry was handed over: this call alone knows what that rests on. */
@@ -534,8 +534,11 @@ function keep(s: Struct, x: object, entries: readonly unknown[], made: Made): vo
   for (const e of entries) {
     if (e instanceof made.Thunk && ((e as { from?: V }).from !== undefined || (e as { v?: unknown }).v === undefined)) return;
     const v = made.F(e);
-    if (v instanceof made.Code) reads.read(v);
-    else if (v instanceof made.Structure) {
+    if (v instanceof made.Code) {
+      // One made in this call is another one on the machine.
+      if (v.from === undefined) return;
+      reads.read(v);
+    } else if (v instanceof made.Structure) {
       const inner = all.get((v as { from?: V }).from as Struct);
       if (inner === undefined) return;
       reads.join(inner.reads);
@@ -555,20 +558,30 @@ function entryGiven(to: Asked, e: unknown, made: Made): V {
 }
 /** A value that is put off, for the machine to work out when it needs it: once, whoever else reads it. */
 function putOff(to: Asked, f: Evaluates, made: Made): V {
-  const off = to.off as Map<Evaluates, V>;
+  const off = to.off as NonNullable<Asked["off"]>;
   const had = off.get(f);
   if (had !== undefined) return had;
   const x = f(true);
   if (x === undefined) throw PUT_OFF;
   if (typeof x === "function") return putOff(to, x as Evaluates, made);
   if (!(x instanceof Leave)) return entryGiven(to, x, made);
-  if (x.left.scope === undefined) return x.left.part as V;
+  return x.left.scope === undefined ? x.left.part as V : asWritten(to, f, x, made);
+}
+/** What is left, as the kernel holds an expression that is put off. */
+function asWritten(to: Asked, of: Evaluates | CodeValue, x: Leave, made: Made): Lazy {
   // It may be read by what it reads: a function of the block it stands in.
   const it = new Lazy(x.left.part as V, NOWHERE);
-  off.set(f, it);
+  (to.off as NonNullable<Asked["off"]>).set(of, it);
   made.world.off = true;
   it.scope = scopeOf(to, x, made);
   return it;
+}
+/** A function made in compiled code, which the machine makes again from what it is written as and reads: once in an answer, however often it stands there. */
+function functionGiven(to: Asked, x: CodeValue, made: Made): V {
+  const had = to.off?.get(x);
+  if (had !== undefined) return had;
+  const left = to.off === undefined ? undefined : x.left?.();
+  return left instanceof Leave ? asWritten(to, x, left, made) : refuse();
 }
 /** The scope of what is left, with what it reads. A claim in it rests on what the values it reads do. */
 function scopeOf(to: Asked, { left, values }: Leave, made: Made): ScopeV {
@@ -584,7 +597,7 @@ function scopeOf(to: Asked, { left, values }: Leave, made: Made): ScopeV {
 /** What compiled code answers, as a value of the kernel. */
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   const { k, structure } = to;
-  if (x instanceof made.Code) return (x.from as unknown as Value | undefined) ?? refuse();
+  if (x instanceof made.Code) return (x.from ?? functionGiven(to, x, made)) as unknown as Value;
   const from = (structure !== undefined || made.fields) && typeof x === "object" ? (x as { from?: Value }).from : undefined;
   // A constant goes back as its name: what that is tied to was worked out here, and not yet there.
   if (from !== undefined) return structure === undefined && ((from as unknown) instanceof NameRef || (from as unknown) instanceof Lazy) ? k.current(k.evaluate(from).value) : from;

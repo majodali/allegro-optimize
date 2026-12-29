@@ -272,7 +272,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     return f;
   };
   /** A value of the program around the function, or a structure that reads nothing: one for all that use it. */
-  const [names, structures, carriers, putOff] = [new Map<V, Node>(), new Map<V, Node>(), new Map<V, Node>(), new Map<V, Node>()];
+  const [names, structures, carriers, putOff]: Map<object | undefined, Map<V, Node>>[] = [new Map(), new Map(), new Map(), new Map()];
   const primitives = new Map<V, Node>();
   /** Where a value put off is read: in its own scope, and then where it stands. One place for each, so that it is compiled once. */
   const scopes = new Map<Lazy, Map<object | undefined, Env>>();
@@ -307,6 +307,12 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       pending.push(() => { f.body = body(f); });
     }
     return n;
+  };
+  /** Those that stand in one place: what is written once may stand in several scopes of the program, and be another value in each. */
+  const standing = (all: Map<object | undefined, Map<V, Node>>, env: Env | undefined): Map<V, Node> => {
+    let here = all.get(placeOf(env));
+    if (here === undefined) all.set(placeOf(env), (here = new Map()));
+    return here;
   };
   const closed = (n: Node): boolean => {
     const w = written.get(n);
@@ -353,9 +359,11 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     written.set(n, { fn, env });
     return n;
   };
+  const valued = new Map<Func, readonly [V, Env | undefined]>();
   const asValue = (fn: Fn, env: Env | undefined, name: string, from: Func): Node => {
     const func = funcOf(fn, env, name);
     func.asValue = true;
+    valued.set(func, [fn, env]);
     return carrying(fn, use({ op: "function", func, args: [] }, func, from, fn, env), env, from);
   };
   const writes = (field: Sym, x: Node, held: Node): Node => {
@@ -449,7 +457,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   const nodeOf = (v: V, env: Env | undefined, f: Func): Node => {
     if ((v instanceof Bits || v instanceof Struct) && v.fields !== undefined) {
       const x = carrying(v, contentOf(v, env, f), env, f);
-      return closed(x) ? constantOf(carriers, v, "a value with fields", () => x, sourceOf(v, env)) : x;
+      return closed(x) ? constantOf(standing(carriers, env), v, "a value with fields", () => x, sourceOf(v, env)) : x;
     }
     return contentOf(v, env, f);
   };
@@ -488,13 +496,13 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       // What no run changes is evaluated once for all that read it.
       const own = scopeOf(v, env);
       const read = (f: Func): Node => node(v.value, own, f);
-      return !(v.value instanceof Fn) && alone(v, env) ? constantOf(putOff, v, "a value put off", read, undefined, v) : readHere(read(f));
+      return !(v.value instanceof Fn) && alone(v, env) ? constantOf(standing(putOff, own), v, "a value put off", read, undefined, v) : readHere(read(f));
     }
     if (v instanceof Refuted) return { op: "refuse" };
     if (v instanceof NameRef || v instanceof Sym) {
       const [n, name] = v instanceof Sym ? [named(v, env), v.fqn] : [tied(v.scope, v.sym), v.sym.fqn];
       if ("fn" in n) return asValue(n.fn, n.env, name, f);
-      if ("tied" in n) return constantOf(names, n.tied, name, (f) => node(n.tied, n.env, f), n.source, n.source);
+      if ("tied" in n) return constantOf(standing(names, n.env), n.tied, name, (f) => node(n.tied, n.env, f), n.source, n.source);
       return f.reads({ owner: n.owner, from: worked(n) });
     }
     if (v instanceof Quoted) return { op: "symbol", symbol: v.inner };
@@ -505,7 +513,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       if (keys.some((key) => (key === null) === keyed)) throw new Unsupported("a structure has entries with a key and without");
       if (keyed && (new Set(keys).size !== keys.length || !keys.every((key) => key instanceof Sym))) throw new Unsupported("a structure's keys are not symbols, each once");
       const s: Node = { op: "structure", keys: keyed ? (keys as Sym[]) : undefined, args: v.entries.map(([, e]) => node(e, env, f)) };
-      return closed(s) ? constantOf(structures, v, "a structure", () => s, v.fields === undefined ? sourceOf(v, env) : undefined) : s;
+      return closed(s) ? constantOf(standing(structures, env), v, "a structure", () => s, v.fields === undefined ? sourceOf(v, env) : undefined) : s;
     }
     // Where it is answered it goes back as the primitive, its source.
     if (v instanceof Prim || v instanceof KernelPrim) return constantOf(primitives, v, "a primitive as a value", (f) => asValue(callingOf(v), undefined, "a primitive", f), v);
@@ -872,8 +880,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   if (counting) settleClaims(funcs, inlined);
   for (const f of funcs) {
     f.fields = fields;
-    if (counting) f.leftOf = (n) => {
-      const from = origin.get(n);
+    if (!counting) continue;
+    const left = (from: readonly [V, Env | undefined] | undefined): ReturnType<typeof partLeft> => {
       try {
         return from && partLeft(...from, f, true);
       } catch (e) {
@@ -881,6 +889,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
         throw e;
       }
     };
+    f.leftOf = (n) => left(origin.get(n));
+    if (f.asValue && f.captures.length === 0) f.itself = left(valued.get(f))?.left;
   }
   rests.forEach((r) => funcs[0].rests.add(r));
   infer(funcs);

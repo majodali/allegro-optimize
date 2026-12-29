@@ -70,7 +70,7 @@ else c.reason;                       // why it stays on the machine
 - **Deep recursion.** The host's stack is about 1 MB. `spell` over 4,096 letters does not fit. On the variant `compiled`
   the machine makes the first calls, and compiled code answers one that does fit.
 - **What refuses**, so that the machine gives the reason.
-- **An answer that holds a function made in compiled code**, and a part of a text that is not whole bytes.
+- **A part of a text that is not whole bytes**, and an answer that holds a function made in compiled code that carries a field, or that cannot be given back as written.
   A function that was handed over goes back as itself.
 
 ## Not compiled
@@ -130,7 +130,7 @@ larger surveyed inputs, and the specialized random programs, are compared with t
 The three programs of `m4` are in the standard language, whose engine is not copied. `m4.sh` runs them
 in a copy of Allegro, each in a process of its own, against both kernels: every answer agreed. Of 148 functions, 140 are compiled.
 Compiled code answers 1,916 of the calls made on the machine kernel and 2,048 of those on the reference
-kernel. The machine answers 294 and 109: some refuse, some give a function made in
+kernel. The machine answers 294 and 109: some refuse, some, then, gave a function made in
 them, and some are handed what is not compiled (140 and 105 of them). Of the 8
 not compiled, three write output, three use `then`, which orders effects, and 2 call a module. All of the 140 and 105 are
 handed a function that writes output.
@@ -209,6 +209,13 @@ private, an entry that is no value, a primitive other than `get`, and what a bar
 Arithmetic on what is worked out counts as at hand too (`computed`), by the primitive's own code, and 64 bits handed over are read as a float where a float is added (`floatIn` in `runtime-js.ts`). Of 16 faults,
 9 are caught, and a test was added for a call with the wrong number of arguments, a tenth. Of the other six, one was no fault and is now how it works, one was in code since removed, and four repeat another check or save time only. 800 random programs that
 hand sums on agreed on lines and ends. Claims agreed but for one program that is refuted, where the version before counted the same; since then the claims of refuted programs are not compared there.
+
+Functions made in compiled code and given back (`functionGiven`, `made.test.ts`): of 10 faults, 5 are caught. One was in a lookup that was not needed and is gone. Of the other four, one only makes a function twice, which nothing
+can tell, and three are safeguards for which no program that needs them was found: what an answer holds is not kept for a later call where a function was made in it, and values put off and values with fields are told apart by where they stand.
+720 random programs agreed after the last fix.
+
+**A wrong answer was found by these programs, and it was there before them** (2026-12-29). A structure, or a name of a block, was compiled once for each place it is *written*. In a loop that hands on functions made on the
+machine, the same words stand in several scopes with other values, so a function could read `v` of another turn: 1 for 2, or a loop without end. Now it is once for each place it *stands* (`standing` in `lower.ts`).
 
 ## Measured
 

@@ -108,7 +108,8 @@ rest reads. `partLeft` in `lower.ts` finds what a part reads, and `putOff` in `i
 4. **Nothing is added to a function for this.** A part may read what its function has anyway. Where that is not enough, the machine evaluates the call, as before.
 5. **Very short calls are left alone** (`MACHINE.md`, "When to compile and enter", rule 6).
 
-A function made in compiled code still sends the call to the machine, also where it stands in such a value.
+**A function made in compiled code goes back in the same way** (`functionGiven` in `index.ts`, 2026-12-29), as an answer, in an entry or in what is put off: as it was written, with what it reads, and the machine makes it again. It is one
+function in an answer, however often it stands there. One that carries a field still sends the call to the machine. Such calls were the machine's from start to end before.
 
 Whole programs, compiled against the machine, medians of 7 runs (3 for the first), on one quiet computer (2026-12-28). Less than 1 is faster.
 
@@ -124,6 +125,8 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
   in one run of each, and 0.49 and 0.06 where the entries are read by place.
 - **So is arithmetic on what is worked out** (`computed` in `index.ts`), done by the primitive's own code: where `r.acc + 1`, `(r.acc * 7 + r.i) % 1000003` or, for floats, `float.mul(r.acc, 0.5)`
   is handed on, the loop took 0.40 to 0.51, and takes 0.06. What a primitive refuses, as a division by zero, stays the machine's to tell. What a function gives, or a conditional, is still not at hand.
+- **Functions given back:** a loop with a function in its state that writes at each 100th of 8,000 turns took 1.40, and takes 0.87. Of 1,500 calls that work 200 turns and give a function, compiled code did the work before too, as a call of its own: 0.03 before and after.
+- **Still slow: a structure as the state of a loop, with an entry read only at the end.** 20,000 turns of `mk(i - 1, {n: s.n + 1, f: ...})` take about 1.5, with a function in it or without. The host's stack runs out, each time the call is tried.
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now
@@ -147,7 +150,7 @@ sums and refutations stand after a line, for rule 3. 120 programs made at random
 the reference kernel. The faults planted are in `README.md`.
 
 `off.test.ts` does the same for what goes back put off: names shared by several parts, or that read themselves through a function, loops, functions made at a run, and entries that
-refuse or never end. Its 100 random programs build structures of what they do not work out. One that does not end is stopped, and what it wrote is compared.
+refuse or never end. Its 100 random programs build structures of what they do not work out. `made.test.ts` does it for functions given back. One that does not end is stopped, and what it wrote is compared.
 
 A program may take a step more than on the machine where compiled code asks for an argument that is not read there first. That was so before.
 

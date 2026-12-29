@@ -35,7 +35,7 @@ function F(x) { return x instanceof Thunk ? force(x) : x; }
 class Float { constructor(x) { this.x = x; } }
 // \`now\`, where it has one, gives its value from arguments that are at hand, and undefined where that takes more than
 // a little work. An argument that is not at hand is undefined. It takes them without the fields it does not look at.
-class Code { constructor(code, arity, now) { this.code = code; this.arity = arity; this.now = now; } }
+class Code { constructor(code, arity, now, left) { this.code = code; this.arity = arity; this.now = now; this.left = left; } }
 function code(f, arity) { return f instanceof Code && f.arity === arity ? f.code : R(); }
 
 // A structure with keys has a property for each, and their names in order. A list has its items: the
