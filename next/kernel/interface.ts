@@ -105,6 +105,8 @@ export type PrimitiveDeclaration =
       readonly capability: string;
       readonly part: string;
       readonly arity: number;
+      /** Set where it never returns a cell: its answer is there when it returns. Compiled code performs only these itself. Added in allegro-optimize. */
+      readonly atOnce?: true;
       /** May return a cell for an answer that takes time. */
       readonly run: (args: readonly Value[], context: PrimitiveContext) => Value;
     };

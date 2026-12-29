@@ -10,8 +10,9 @@ import type { ClaimResult } from "../next/launch/launcher.js";
 import { shipped } from "../next/prims/index.js";
 import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
-import { createCompiling, enteredBy } from "./enter.js";
-import { compile, deepened, startDeep, type Compiled } from "./index.js";
+import type { CapabilityImplementation } from "../next/launch/launcher.js";
+import { createChecking, createCompiling, enteredBy } from "./enter.js";
+import { compile, deepened, startDeep, startStumbling, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
 
@@ -159,6 +160,13 @@ export const createDeep = (): Kernel => {
   return k;
 };
 
+/** Compiled code gives a call up after every third effect here, so that what it performed is met again. */
+export const createStumbling = (): Kernel => {
+  const k = createCompiling(0);
+  startStumbling(k, 3);
+  return k;
+};
+
 /** A text in the kernels, and a function of it compiled. */
 export function subject(text: string) {
   const [k, ref] = [createKernelOf("machine"), createKernelOf("reference")];
@@ -214,33 +222,48 @@ export const chance = (seed: number) => (n: number): number => {
 };
 
 /** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-export type Variant = "machine" | "reference" | "compiled" | "late" | "deep";
-export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : createKernelOf(variant));
+export type Variant = "machine" | "reference" | "compiled" | "late" | "deep" | "checking" | "stumbling";
+export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : variant === "checking" ? createChecking() : variant === "stumbling" ? createStumbling() : createKernelOf(variant));
 
-export async function ran(text: string, variant: Variant, budget?: number) {
+/** The output, not said to answer at once: compiled code then leaves its effects to the machine, as it does those that may take time. */
+export const left: CapabilityImplementation = { ...output, create: (host) => output.create(host).map((p) => ({ ...p, atOnce: undefined }) as typeof p) };
+/** `leaves`: the machine performs all effects. */
+export async function ran(text: string, variant: Variant, budget?: number, leaves = false) {
   let k: Kernel | undefined;
   const { lines, end, ...rest } = await launch({
     createKernel: () => (k = kernelOf(variant)),
     program: emitTimed(text).program,
     configuration: { ceiling: ["output"], ...(budget === undefined ? {} : { steps: budget }) },
-    target: { capabilities: [output], primitives: shipped },
+    target: { capabilities: [leaves ? left : output], primitives: shipped },
   });
   const { steps, ...how } = end as typeof end & { steps?: number };
   return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), claims: rest.result!.claims };
 }
 /** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. `spare`: how many steps more it may take, for an argument asked for before the machine reads it. */
-export async function same(text: string, spare = 0) {
-  const [alone, calling] = [await ran(text, "machine"), await ran(text, "compiled")];
+export async function same(text: string, spare = 0, leaves = false) {
+  const [alone, calling] = [await ran(text, "machine", undefined, leaves), await ran(text, "compiled", undefined, leaves)];
   assert.deepEqual(calling.did, alone.did);
   assert.deepEqual(claimsDiffer(alone.claims, calling.claims), []);
   assert.ok(calling.steps <= alone.steps + spare, `${calling.steps} steps, and ${alone.steps} on the machine alone`);
-  assert.deepEqual((await ran(text, "compiled", alone.steps + spare)).did, alone.did);
-  const late = await ran(text, "late", alone.steps + spare);
+  assert.deepEqual((await ran(text, "compiled", alone.steps + spare, leaves)).did, alone.did);
+  const late = await ran(text, "late", alone.steps + spare, leaves);
   assert.deepEqual(late.did, alone.did);
   assert.deepEqual(claimsDiffer(alone.claims, late.claims), []);
-  const deep = await ran(text, "deep", alone.steps + spare);
+  const deep = await ran(text, "deep", alone.steps + spare, leaves);
   assert.deepEqual(deep.did, alone.did, "for deep recursion");
   assert.deepEqual(claimsDiffer(alone.claims, deep.claims), [], "for deep recursion");
+  if (!leaves && alone.did.lines.length > 0) for (const variant of ["checking", "stumbling"] as const) {
+    const it = await ran(text, variant);
+    assert.deepEqual(it.did, alone.did, variant);
+    assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], variant);
+  }
   return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps, deepened: calling.deepened };
+}
+/** The same, both where compiled code performs the effects and where it leaves them to the machine: what is given is of the last. */
+export async function sameBoth(text: string, spare = 0) {
+  const { lines } = await same(text, spare);
+  const r = await same(text, spare, true);
+  assert.deepEqual(lines, r.lines);
+  return r;
 }
 export const program = (text: string): string => `capability output\n${text}\n`;

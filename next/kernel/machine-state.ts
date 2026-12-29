@@ -19,7 +19,7 @@ import type { Evaluation } from "./machine-evaluation.js";
 import type { Rules } from "./machine-rules.js";
 import type { Specializer } from "./machine-specializer.js";
 import type { Observer } from "./machine-observer.js";
-import type { Enter, Entered } from "./machine-enter.js";
+import type { Enter, Entered, Performed } from "./machine-enter.js";
 
 /** Inside a walk: walks a part and gives back its answer, typed. */
 export function* answer<T>(part: Walk<T>): Walk<T> {
@@ -296,6 +296,14 @@ export const makeState = () => {
     attempts: 0,
     /** How often something happened that must not happen twice: an effect, a claim decided, a computation made to wait. */
     happened: 0,
+    /** The effects an `Enter` performed that may still be met again, in their order, and how many of them were (machine-enter.ts). */
+    performed: [] as Performed[],
+    replayed: 0,
+    /** Where those of the call now asked about begin, and how many are being asked about. */
+    from: 0,
+    asking: 0,
+    /** For tests: what an `Enter` answers with effects in it is evaluated again, to compare them. */
+    checking: false,
     /** Above 0 while an argument is worked out for an `Enter`: then no effect is performed. */
     withoutEffects: 0,
     /** The steps an `Enter` took for what it did not answer, in the call of the interface now running. */

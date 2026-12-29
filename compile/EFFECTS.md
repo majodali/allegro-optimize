@@ -1,6 +1,6 @@
 # Effects and compiled code
 
-**Status, 2026-12-28: all four steps are built**, as the user decided that day ("Decided", at the end). What was measured is under "What it brings" and "Values still put off".
+**Status, 2026-12-29: compiled code performs most effects itself** ("Performing effects in compiled code"). For the others, and before that, it gives back what is left: all four steps of that were built by 2026-12-28, as the user decided that day ("Decided", at the end). What was measured is under "What it brings" and "Values still put off".
 
 ## Aim
 
@@ -171,71 +171,75 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 
 ## Not chosen for now
 
-- **Performing effects in compiled code.** Looked at again on 2026-12-29: see "Performing effects in compiled code", below. Not decided.
 - **Generators that yield at an effect or a cell** (`PLAN.md`, "Cells"). They have the same trouble, and slow the pure turns too.
 
 ## Performing effects in compiled code
 
-**Status, 2026-12-29: a proposal, not agreed, and nothing of it is built.** The user asked for effects to be looked at again.
+**Status, 2026-12-29: built**, for effects that answer at once, wherever they stand. What follows above is still how it goes for
+the others (`timer`, `http`), and where compiled code cannot perform. The user's aim (2026-12-29): most programs run entirely compiled, as on
+other platforms, so an obstacle is worked around, with a new feature where it takes one.
 
-### What is still slow
+### How nothing is done twice, or lost
 
-Whole programs, 4,000 turns (1,000 in the third row), median of five runs, one computer. Less than 1 is faster.
+After an effect a run may still come to nothing: a refutation, an integer too large for a number, the stack, an argument to ask for. Then the call starts again, or the machine evaluates it. So:
 
-| Program | Machine | Compiled code | Share |
+1. **The machine performs each effect and keeps it, with what it gave** (`effect` in `machine-evaluation.ts`, `Lent.perform`).
+2. **Whoever evaluates the call again meets the same effects in the same order**, and is handed what each gave. It performs none of them. This is so for
+   another run of compiled code and for the machine alike, and wherever the effect stands: below calls that wait, in an argument, in a value.
+3. **They are let go of** once the call is answered. A call that performs more than 4,096 gives what is left of its body back to the machine after an effect
+   (`relief` in `ir.ts`), which goes on with it and calls compiled code again. So a loop without end keeps no more than that. Where the loop's value is not the call's own (`1 + go(n)`), it goes back
+   after 65,536: the machine meets them again, and the loop inside is then a call of its own.
+
+### What guards against mistakes
+
+- **Each effect met again is compared** with the one kept: which it is, and what it was given. Where they differ, the run ends with a fault that names both, before anything is performed. So
+  it does where one is left that the machine never comes to.
+- **An effect that was begun and did not come back is not begun again**: that too is a fault, as no one knows whether it was performed. So that the host's stack does not run out
+  in the midst of one, there is a look whether 300 calls more fit on it before each.
+- **`createChecking()`** (`enter.ts`) makes a kernel in which the machine evaluates again every call that was answered with effects, and compares each. **`createStumbling()`** (`support.ts`) gives a run
+  up after every third effect. The tests run each program that writes in both.
+- What none of these sees in an ordinary run: compiled code that performs in another order than the machine, in a call that is answered. The tests and the checking kernel are there for that.
+
+### How the order is kept
+
+- **Compiled in two ways** (`loud` in `lower.ts`). A function that reaches an effect is compiled as code that may perform. Another is compiled as before; if it is handed one that performs, the call is
+  run again, before anything was performed, as code that may.
+- **In code that may perform** (`infer.ts`): nothing that is needed only after an effect is worked out before it. What performs is evaluated where it is needed and not before. A call of a function that is a value is taken to perform.
+- **What is put in a structure, or handed to a function that is a value**, is taken for pure by whoever reads it. If it performs, the call goes to the machine (`hushed` in `runtime-js.ts`).
+- **Only what is said to answer at once** is performed so: `atOnce` in the declaration of a primitive, which `output.write` has.
+
+### What it brings
+
+Whole programs of 4,000 turns (1,000 in the third row), median of five runs, on one cloud computer.
+
+| Program | Machine | Before | Now |
 |---|---|---|---|
-| each turn only writes | 120 ms | 118 ms | 0.98 |
-| each turn writes, after arithmetic in the body | 252 ms | 259 ms | 1.03 |
-| each turn writes, after 100 steps in a function of its own | 1,882 ms | 49 ms | 0.03 |
-| each entry of a list is handed to a function that writes | 175 ms | 173 ms | 0.99 |
-| a line calls a function that writes at 1 turn in 100 | 161 ms | 172 ms | 1.06 |
-| a function handed over that writes is called at 1 turn in 100 | 46 ms | 53 ms | 1.15 |
-| a line of the body writes at 1 turn in 100 | 136 ms | 10 ms | 0.07 |
+| each turn only writes | 143 ms | 145 ms | 31 ms |
+| each turn writes, after arithmetic in the body | 256 ms | 267 ms | 31 ms |
+| each turn writes, after 100 steps in a function of its own | 1,973 ms | 53 ms | 17 ms |
+| each entry of a list is handed to a function that writes | 206 ms | 205 ms | 107 ms |
+| a line calls a function that writes at 1 turn in 100 | 161 ms | 173 ms | 10 ms |
+| a function handed over that writes is called at 1 turn in 100 | 48 ms | 52 ms | 8 ms |
+| a line of the body writes at 1 turn in 100 | 139 ms | 10 ms | 7 ms |
 
-### What it could bring
+An effect takes about 10 microseconds in a long loop. In the fourth row about 40 ms go into making the list.
 
-A stand-in written by hand for three programs, which calls the host's own code for the effect, looks at what that gives, counts a claim, and keeps what is left at each effect. Median of seven
-runs. It is a bound, not a forecast: compiled code must also be compiled, and does more at each turn.
+### What still goes to the machine, and a way around each
 
-| Program | Machine | Compiled code now | Stand-in |
-|---|---|---|---|
-| each turn only writes | 112 ms | 123 ms | 4.5 ms |
-| 10 steps in a function of its own, then a line | 840 ms | 182 ms | 4.1 ms |
-| arithmetic in the body, then a line | 243 ms | 254 ms | 4.2 ms |
+None of these is built or tried.
 
-The time is the machine's way to each effect, some 30 µs a turn, and not the writing.
+- **An effect that is answered later.** Code for deep recursion is made of generators, which can wait at any place: it could wait at a cell too, and the machine would go on with it once the cell
+  is filled. That is a continuation. Order against other tasks must then be looked at, as others run while it waits.
+- **A value that performs, put in a structure or handed to a function that is a value.** Its reader would have to be compiled as one whose parameters or entries may perform.
+- **An argument the machine has put off that may perform** is not worked out for compiled code: the machine evaluates that call, and what it calls is compiled. It could be performed there, kept as others are.
+- **An effect given a structure or a function.** The entries have to be worked out in full first.
+- **A claim's outcome as a value, `attempt`, and a run that is observed or sliced**, as before.
 
-### How nothing would be done twice
+### What is checked
 
-What stood against it was that after an effect nothing may start again. But compiled code can already say what is left of a body (`Remaining`). So:
-
-1. **At each effect it keeps what is left after it**: that part of the body, and the values it reads.
-2. **Where it must give up later**, for a refutation, an integer too large, the stack, the budget, or an argument that must be asked for, it answers with the last part kept, and not with nothing.
-   The machine goes on from there. Only pure work since the last effect is done again.
-3. **Claims and steps up to an effect are told for good there**, and those after it are dropped with what is given up.
-
-**Tried** on the machine as it is: a stand-in performs 1, 6 or 11 effects of a loop of 20, then stops and gives back the call that is left. Lines and ends were the machine's in all 12 runs: where the loop went on to its end,
-divided by zero later, had a claim that fails later, and stood in a `then`. Claims were not compared.
-
-### What it would cover
-
-- **An effect as a line of a body, or as its value**, in a loop that then calls itself. Also through a function that performs last of all, as `say(n) => output.write(int.text(n))`, which may perform only sometimes,
-  and, as a second step, through one that is handed over.
-- **Left to the machine, as now:** an effect inside a value (`1 + told(n)`), as what is left is then in the middle of several calls. And wherever the machine is not to perform now: while it is observed or
-  paused, in an attempt, and while it works something out ahead.
-- **An effect that is answered later** (`timer`, `http`) is known only once it is performed. The machine must then go on with the answer that is to come, in what is left. Not tried.
-
-### What it costs
-
-- **A new kind of mistake.** Today a mistake here loses time. Then one could write a line twice, or lose it. Every effect would have to be compared one by one, with giving up tried after each.
-- **The kernel's hook grows** by one entry, by which the machine performs an effect for compiled code and says what it rests on. Order stays simple: no other task runs while compiled code does.
-- **Who gains:** programs that write, or call the host, at most turns of a long loop. `m4` gains nothing.
-
-### Steps, if it is agreed
-
-1. An effect as a line or as the value, called directly or through a function that performs last, and answered at once. Giving up after each effect is tried in the tests on purpose.
-2. A function handed over that performs.
-3. Effects answered later, if they are wanted: in a loop that waits, the waiting is what takes the time.
+`performs.test.ts`, and `effects.test.ts` with its programs made at random, each run both ways. About 1,200 such programs agreed with the machine in lines, their order, claims and how they end.
+Of 22 faults planted, 19 are caught, seven of them by tests added for it, and one of those tests found a loop that fell back to the machine for no reason. Of the other three, two take away safeguards (the look for room on the stack, and the end at 65,536 effects), and
+one leaves out a part of the comparison that only a second kind of effect could show.
 
 ## Steps
 

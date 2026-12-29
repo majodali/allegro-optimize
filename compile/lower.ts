@@ -7,7 +7,7 @@
 import type { Kernel, Rest, Value } from "../next/kernel/interface.js";
 import { Bits, CellV, Decided, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, Refuted, RULES, ScopeV, Struct, Sym, Writer, type V } from "../next/kernel/values.js";
 import { shipped } from "../next/prims/index.js";
-import { infer } from "./infer.js";
+import { infer, mayPerform } from "./infer.js";
 import { Binding, Func, partsOf, PRIMITIVES, Unsupported, type Left, type Node } from "./ir.js";
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
@@ -251,13 +251,17 @@ function settleClaims(funcs: readonly Func[], inlined: readonly Node[]): void {
   if (inlined.some(decides)) throw new Unsupported("a value put off decides a claim, and reads what is around it");
 }
 
+/** Why a function that performs an effect is not compiled as others are: then it may be as one that performs (`loud`). */
+export const PERFORMS = "it performs an effect";
 /**
  * The functions compiled together: the first is the one asked for. `fields`: they may be given values that carry
  * some. `handed`: the first is called as a function handed over, by code that hands what it may not need unevaluated.
  * `counting`: the machine calls it, and counts the claims it decides. `leaving`: the machine takes back what is left of a
  * body where that may perform an effect or wait ("rest" in ir.ts). It tells which claims are counted as ones that wait.
+ * `loud`: they perform effects themselves (EFFECTS.md, "Performing effects in compiled code"), and what is evaluated keeps the machine's order. Only effects that
+ * answer at once: a function that may wait is refused.
  */
-export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false): readonly Func[] {
+export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false): readonly Func[] {
   const funcs: Func[] = [];
   const rests = new Set<object>();
   const value = (v: V): V => seenThrough(v, (r) => void rests.add(r));
@@ -281,7 +285,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     funcs.push(f);
     const it = f;
     pending.push(() => {
-      it.body = tail(fn.body, { params: fn.params, func: it, outer: env }, it);
+      it.body = (loud ? loudly : tail)(fn.body, { params: fn.params, func: it, outer: env }, it);
     });
     return f;
   };
@@ -450,8 +454,10 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
 
   /** Values put off that read what is around them, and so are evaluated where they are read. */
   const inlined: Node[] = [];
-  const readHere = (n: Node): Node => {
+  const from = new Map<Node, Func>();
+  const readHere = (n: Node, f: Func): Node => {
     inlined.push(n);
+    from.set(n, f);
     return n;
   };
   /** What each expression was written as, and where. */
@@ -510,7 +516,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       // What no run changes is evaluated once for all that read it.
       const own = scopeOf(v, env);
       const read = (f: Func): Node => node(v.value, own, f);
-      return !(v.value instanceof Fn) && alone(v, env) ? constantOf(standing(putOff, own), v, "a value put off", read, undefined, v) : readHere(read(f));
+      return !(v.value instanceof Fn) && alone(v, env) ? constantOf(standing(putOff, own), v, "a value put off", read, undefined, v) : readHere(read(f), f);
     }
     if (v instanceof Refuted) return { op: "refuse" };
     if (v instanceof NameRef || v instanceof Sym) {
@@ -533,12 +539,19 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     if (v instanceof Prim || v instanceof KernelPrim) return constantOf(primitives, v, "a primitive as a value", (f) => asValue(callingOf(v), undefined, "a primitive", f), v);
     if (!(v instanceof Expr)) throw new Unsupported("it handles a key or a cell as a value");
 
-    const head = primitiveOf(value(v.fn), env);
+    let head = primitiveOf(value(v.fn), env);
+    // An effect is called as an entry of its capability. Known for one, it keeps its place among what is evaluated, and what it is given does too.
+    const read = loud && !(head instanceof Prim) ? headOf(v, env) : head;
+    if (read instanceof Prim && read.declaration.purity === "effectful") head = read;
     const part = (x: V): Node => node(x, env, f);
     if (head instanceof Prim) {
       const d = head.declaration;
       const name = d.purity === "pure" ? NAMES.get(d.hash) : undefined;
-      if (d.purity !== "pure") throw new Unsupported(`it performs an effect: ${d.capability}.${d.part}`);
+      if (d.purity !== "pure") {
+        if (!loud || d.atOnce !== true) throw new Unsupported(`${PERFORMS}: ${d.capability}.${d.part}`);
+        if (f.constant) throw new Unsupported("a value of the program performs an effect");
+        return v.args.length === d.arity ? { op: "perform", by: head, args: v.args.map(part) } : { op: "refuse" };
+      }
       rests.add(PRIMITIVE_RESTS.get(d.hash) ?? d);
       if (name === undefined || PRIMITIVES[name] === undefined) throw new Unsupported(`the primitive ${d.name} is not compiled`);
       return v.args.length === d.arity ? { op: "prim", name, args: v.args.map(part) } : { op: "refuse" };
@@ -562,7 +575,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
         return { op: "spread", args: [part(v.args[0]), part(v.args[1])] };
       }
       if (op === "length" || op === "slice" || op === "join" || op === "symbol") return { op: "prim", name: op, args: v.args.map(part) };
-      if (op === "also") {
+      // What is performed here answers at once, so that the first is over when it has a value.
+      if (op === "also" || (loud && op === "then")) {
         const first = value(v.args[0]);
         const claims = first instanceof Expr && value(first.fn) instanceof KernelPrim && (value(first.fn) as KernelPrim).name === "claim" && first.args.length === 1;
         return claims ? { op: "claim", ...(counting ? { site: first } : {}), args: [part(first.args[0]), part(v.args[1])] } : { op: "after", args: [part(first), part(v.args[1])] };
@@ -572,6 +586,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
         const inner = blockOf(value(v.args[0]), env, f);
         return inner === undefined ? { op: "refuse" } : { op: "let", body: node(v.args[1], inner, f) };
       }
+      if (op === "then") throw new Unsupported(`${PERFORMS}: it puts some in an order`);
       throw new Unsupported(`the kernel's ${op} is not compiled`);
     }
     const callee = calleeOf(head, env);
@@ -602,15 +617,15 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     }
     return undefined;
   };
-  const [quiet, loud] = [new Map<V, Set<object | undefined>>(), new Map<V, Set<object | undefined>>()];
+  const [quiet, heard] = [new Map<V, Set<object | undefined>>(), new Map<V, Set<object | undefined>>()];
   /**
    * True where an effect, `then` or an unfilled cell is reached from a value, whether or not evaluating it comes to that. So
    * a function that performs, held as a value, counts too: compiled code never calls one but in place of its own value.
    */
   const performs = (root: V, env: Env | undefined): boolean => {
-    if (loud.get(root)?.has(placeOf(env))) return true;
+    if (heard.get(root)?.has(placeOf(env))) return true;
     if (!reachesEffect(root, env)) return false;
-    loud.set(root, (loud.get(root) ?? new Set()).add(placeOf(env)));
+    heard.set(root, (heard.get(root) ?? new Set()).add(placeOf(env)));
     return true;
   };
   const reachesEffect = (root: V, env: Env | undefined): boolean => {
@@ -667,6 +682,38 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       return (v instanceof Expr ? partly(v, env, f) : undefined) ?? restOf(v, env, f);
     } finally {
       depth--;
+    }
+  };
+  /** The value of a function that performs itself. After an effect the rest of a body may be left to the machine ("relief" in ir.ts). */
+  const loudly = (v0: V, env: Env | undefined, f: Func): Node => {
+    const v = value(v0);
+    const head = leaving && v instanceof Expr ? primitiveOf(value(v.fn), env) : undefined;
+    if (!(v instanceof Expr && head instanceof KernelPrim && v.args.length === head.arity && performs(v, env))) return node(v0, env, f);
+    if (++nodes > LARGEST) throw new Unsupported("it is too large");
+    if (++depth > 1_000) throw new Unsupported("it is nested too deep");
+    try {
+      const [first, second, third] = v.args;
+      if (head.name === "if") return { op: "if", args: [node(first, env, f), loudly(second, env, f), loudly(third, env, f)] };
+      if (head.name === "block" && value(first) instanceof Struct) {
+        const inner = blockOf(value(first), env, f);
+        return inner === undefined ? { op: "refuse" } : { op: "let", body: loudly(second, inner, f) };
+      }
+      if (head.name !== "also" && head.name !== "then") return node(v0, env, f);
+      const line = value(first);
+      const body = loudly(second, env, f);
+      const left = performs(line, env) ? orNone(() => partLeft(second, env, f, false)) : undefined;
+      const rest: Node = left === undefined ? body : { op: "relief", left: left.left, args: [body, ...left.reads] };
+      return isClaim(line) ? { op: "claim", ...(counting ? { site: line } : {}), args: [node(line.args[0], env, f), rest] } : { op: "after", args: [node(line, env, f), rest] };
+    } finally {
+      depth--;
+    }
+  };
+  const orNone = <T>(get: () => T): T | undefined => {
+    try {
+      return get();
+    } catch (e) {
+      if (e instanceof Unsupported) return undefined;
+      throw e;
     }
   };
   /** An expression that may perform, evaluated as far as may be; undefined where that is not at all. */
@@ -843,7 +890,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
           names.set(e, own);
           if (own.has(x as Sym)) continue;
           const [n, written] = [e.names.get(x as Sym) as Named, e.written.get(x as Sym) as V];
-          const known = n instanceof Binding && (late ? n.value !== undefined : !performs(written, e));
+          // One that performs may have done so by then, and is not to do it again.
+          const known = n instanceof Binding && (late ? n.value !== undefined : loud || !performs(written, e));
           if (known && !isRead(n.owner, n)) return undefined;
           own.set(x as Sym, known ? reads.push(f.reads({ owner: n.owner, from: worked(n) })) - 1 : undefined);
           // One that may not be worked out by then is bound as it is written.
@@ -889,7 +937,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   funcOf(root, undefined, "root").asValue ||= handed;
   for (let next = pending.shift(); next !== undefined; next = pending.shift()) next();
   // Where nothing comes before what is left, the machine may as well evaluate it all.
-  for (let n = funcs[0].body; n.op === "let" || n.op === "rest"; ) {
+  if (!loud) for (let n = funcs[0].body; n.op === "let" || n.op === "rest"; ) {
     if (n.op === "rest") throw new Unsupported("it may perform an effect or wait from the start");
     n = n.body;
   }
@@ -906,6 +954,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   if (counting) settleClaims(funcs, inlined);
   for (const f of funcs) {
     f.fields = fields;
+    f.loud = loud;
     if (!counting) continue;
     const left = (from: readonly [V, Env | undefined] | undefined): ReturnType<typeof partLeft> => {
       try {
@@ -920,5 +969,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   }
   rests.forEach((r) => funcs[0].rests.add(r));
   infer(funcs);
+  // Such a value is evaluated wherever it is read, and what it performs would be performed at each.
+  if (loud && inlined.some((n) => mayPerform(n, from.get(n) as Func))) throw new Unsupported("a value put off may perform an effect, and reads what is around it");
   return funcs;
 }

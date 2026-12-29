@@ -54,6 +54,10 @@ export type Node =
    * the machine surely evaluates before it performs anything: that is not evaluated here, but what it needs may be.
    */
   | { readonly op: "rest"; readonly left: Left; readonly reads: number; readonly args: readonly Node[] }
+  /** An effect, performed by the machine for compiled code: its answer. The arguments are worked out in their order first. */
+  | { readonly op: "perform"; readonly by: object; readonly args: readonly Node[] }
+  /** The first of `args`, after an effect. Where many were performed in this call, what is left of it is the machine's to go on with, and the others are what `left` reads. */
+  | { readonly op: "relief"; readonly left: Left; readonly args: readonly Node[] }
   /** What is refuted whatever it is given. */
   | { readonly op: "refuse" };
 
@@ -71,6 +75,8 @@ export class Binding {
   kind: Kind = "any";
   /** True where its value may carry fields. */
   carries = false;
+  /** True where evaluating it may perform. */
+  performs = false;
   constructor(readonly id: number, readonly name: string, readonly owner: Func) {}
 }
 
@@ -104,6 +110,14 @@ export class Func {
   leftOf: ((n: Node) => { readonly left: Left; readonly reads: readonly Node[] } | undefined) | undefined = undefined;
   /** For a function used as a value that reads nothing of those around it: itself as written, for the machine. */
   itself: Left | undefined = undefined;
+  /** True where the functions compiled together perform effects themselves (`loud` in lower.ts): then a call of a function worked out at a run may too. */
+  loud = false;
+  /** True where evaluating its body may perform. */
+  performs = false;
+  /** The parameters that may perform when they are evaluated, by place: they are handed over put off. */
+  readonly performing = new Set<number>();
+  /** True where all calls of it stand where their value is that of the function compiled for the machine. */
+  outermost = false;
   /** What an answer worked out by this function may rest on, but for what it is given. */
   readonly rests = new Set<object>();
   constructor(readonly id: number, readonly name: string, readonly arity: number, /** True for a constant. */ readonly constant: boolean) {

@@ -17,7 +17,10 @@ export const DEEPEST = 2_000_000;
 /** How many calls may be made to work one value out early: many where that has paid, and few where it has not. */
 const [MANY_CALLS, FEW] = [256, 16];
 
-const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped } = HOST;
+/** After so many effects in one call, what is left of it goes back to the machine ("relief" in ir.ts), which then forgets them. */
+const RELIEF = 4096;
+
+const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped, HUSH, SAID } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
 const FUEL = HOST.fuel;
 function charge(bits) { if (bits >= 64) FUEL.spend(Math.floor(bits / 64)); }
@@ -45,6 +48,16 @@ function force(t) {
 }
 // While a value is tried, each other that it needs is a step, and one that was not to be had is not tried again.
 function tried(t) { if (t.hard || --FUEL.n < 0) throw TOO_LONG; }
+// What is worked out in it performs nothing: \`perform\`, in index.ts, then gives the call back to the machine. That is so of what
+// is put in a structure or handed to a function that is a value, as whoever reads it takes it for pure.
+function manySaid() { return SAID.n > ${RELIEF}; }
+function quietly(f) { HUSH.n++; try { return f(); } finally { HUSH.n--; } }
+function hushed(t) {
+  if (!(t instanceof Thunk) || t.v !== undefined || t.from !== undefined) return t;
+  const { f, d } = t;
+  const it = new Thunk((w) => w ? (t.v !== undefined ? t.v : f) : quietly(() => force(t)), d === undefined ? undefined : function* () { if (t.v !== undefined) return t.v; HUSH.n++; try { return yield t; } finally { HUSH.n--; } });
+  return it;
+}
 function F(x) { return x instanceof Thunk ? force(x) : x; }
 
 // Code for deep recursion is made of generators, which yield each call, and each value put off that they need, to be

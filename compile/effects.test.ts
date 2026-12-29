@@ -3,14 +3,14 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { kernelOf, program, ran, same } from "./support.js";
+import { kernelOf, program, ran, same, sameBoth } from "./support.js";
 import { readUnder, runProgram } from "../next/corpus/allegretto.js";
 import { ROOT } from "../next/corpus/speed/programs.js";
 
 const SAY = "say(n) => output.write(int.text(n))\n";
-/** Runs a program every way, and checks that calls were given back in part. */
+/** Runs a program every way, and checks that calls were given back in part. It is also run where compiled code performs the effects itself. */
 async function parted(text: string, least = 1) {
-  const r = await same(program(SAY + text));
+  const r = await sameBoth(program(SAY + text));
   assert.ok(r.parted >= least, `${text}: ${r.parted} given back in part. ${JSON.stringify([r.not, r.left])}`);
   return r;
 }
@@ -63,7 +63,8 @@ test("nothing that is needed only after an effect is worked out before it", asyn
     [`go(i) =>\n  if i <= 100 then go(i + 1) else\n    say(i * 2)\n    go2(spin(i))\ngo2(x) => if x > 0 then say(x) else 0\ngo(1)`, ["202"]],
   ] as const) {
     for (const variant of ["machine", "compiled", "late"] as const) {
-      const r = await ran(program(SAY + SPIN + text), variant, 20_000);
+      const r = await ran(program(SAY + SPIN + text), variant, 20_000, true);
+      assert.deepEqual((await ran(program(SAY + SPIN + text), variant, 20_000)).did, r.did, `${variant}: ${text}`);
       assert.deepEqual([r.did.lines, r.did.how.kind], [lines, "limit"], `${variant}: ${text}`);
       if (variant === "compiled") assert.ok(r.entered!.parted >= 1, text);
     }
@@ -92,15 +93,15 @@ test("claims in lines that write are counted as on the machine, also where speci
   const one = await parted(`${pos}f(i) =>\n  a = pos(i) * 2\n  if (if i > 2 then a > 5 else false) then say(i) else say(0)\n  say(a)\nf(4)`);
   assert.deepEqual(one.lines, ["4", "8"]);
   // One that rests on an assumption is no more than assumed, and those that do not are decided.
-  const assumed = await same(program(`${SAY}x =\n  assume(1 == 1)\n  7\nf(i, a) =>\n  if i % 5 == 0 then say(a) else 0\n  claim(a > 0)\n  if i == 0 then 0 else f(i - 1, a + 1)\nf(20, x)\nf(20, 7)`));
+  const assumed = await same(program(`${SAY}x =\n  assume(1 == 1)\n  7\nf(i, a) =>\n  if i % 5 == 0 then say(a) else 0\n  claim(a > 0)\n  if i == 0 then 0 else f(i - 1, a + 1)\nf(20, x)\nf(20, 7)`), 0, true);
   assert.ok(assumed.claims.some((c) => c.assumed > 0) && assumed.parted > 0);
 });
 
-test("a long loop that writes takes no room for a turn, and one that writes at each turn is soon left alone", async () => {
-  const often = await ran(program(`${SAY}go(i, acc) =>\n  b = (acc * 7 + i) % 1000003\n  c = (b * 7 + i) % 1000003\n  if c % 3 == 0 then tell(i, b) else go(i - 1, c)\ntell(i, b) =>\n  say(b)\n  if i < 0 then 0 else go(i - 1, b)\ngo(6000, 1)`), "compiled");
+test("a long loop that writes takes no room for a turn, and one that writes at each turn is soon left alone where the machine performs", async () => {
+  const often = await ran(program(`${SAY}go(i, acc) =>\n  b = (acc * 7 + i) % 1000003\n  c = (b * 7 + i) % 1000003\n  if c % 3 == 0 then tell(i, b) else go(i - 1, c)\ntell(i, b) =>\n  say(b)\n  if i < 0 then 0 else go(i - 1, b)\ngo(6000, 1)`), "compiled", undefined, true);
   assert.equal(often.did.how.kind, "completed");
   assert.ok(often.entered!.parted > 5, `${often.entered!.parted}`);
-  const each = await ran(program(`${SAY}go(i) =>\n  if i == 0 then 0 else\n    say(i)\n    go(i - 1)\ngo(3000)`), "compiled");
+  const each = await ran(program(`${SAY}go(i) =>\n  if i == 0 then 0 else\n    say(i)\n    go(i - 1)\ngo(3000)`), "compiled", undefined, true);
   assert.ok(each.entered!.parted < 50, `${each.entered!.parted}`);
 });
 
@@ -181,7 +182,8 @@ for (const part of [0, 1]) test(`programs that write, made at random, do what th
   for (let i = 0; i < RANDOM; i++) {
     const text = program(writing(below));
     try {
-      const r = await same(text, 2);
+      // Compiled code performs what it can itself, and then leaves all effects to the machine.
+      const r = await sameBoth(text, 2);
       const other = await ran(text, "reference");
       assert.deepEqual(other.did.lines, r.lines);
       parts += r.parted;

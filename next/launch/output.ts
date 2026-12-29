@@ -55,6 +55,7 @@ export function outputWrite(sink: Sink): PrimitiveDeclaration {
     capability: OUTPUT.name,
     part: "write",
     arity: 1,
+    atOnce: true,
     run: (args, context) => {
       sink(textOf(args[0], context));
       return context.structure([]);

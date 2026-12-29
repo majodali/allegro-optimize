@@ -12,7 +12,7 @@ checked, `survey/README.md` for what `specialize` leaves, `UPSTREAM.md` for what
 Node 22, after `npm ci`.
 
 - `npm run typecheck`
-- `npm test`: the whole suite, about 2 minutes on four cores
+- `npm test`: the whole suite, about 2 and a half minutes on four cores
 - `bash compile/m4.sh [Allegro path or URL]`: the check on the standard language's programs (`m4`), about
   35 s, and 3 minutes the first time, for records it then keeps in `dist/`. It clones Allegro at the pinned
   commit (from GitHub if no path is given) and only reads it.
@@ -32,8 +32,9 @@ Node 22, after `npm ci`.
 - Step counts were ignored until the system worked. A worker thread comes later, for large functions only.
 - Compiled code may count fewer steps than the machine, and evaluates arguments lazily. It is a third kernel
   variant. What proves good goes to Allegro as proposals; nothing is merged back directly.
-- Effects are performed by the machine for now. Whether compiled code should run them itself is to be looked at again later. No line may be lost
-  that the machine writes, and loops that write at each turn may run at about the machine's speed (2026-12-28).
+- **The goal is that most programs run entirely compiled** (2026-12-29): on other platforms everything is, and Allegro is to come close. So for each obstacle to compiling, assume there is a way
+  around that gives up no functionality, also where it takes a new feature: continuations, more said about an effect, effects as monads, undoing and redoing them. What comes of it is a proposal, and things may be tried freely. The kernel's hook may change.
+- What could lose a line or write it twice needs something that guards against it (2026-12-29). No line may be lost that the machine writes (2026-12-28).
 - No Wasm now (2026-12-29): the parser, typed programs and `m4` spend no step in functions it suits (`survey/WASM.md`). The kernel's SHA-256 was made faster instead.
 - When to compile and enter a function was to be measured, with the first call for a start. It since was
   (`compile/MACHINE.md`, "When to compile and enter").
@@ -43,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 203 of 203 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 212 of 212 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -55,21 +56,21 @@ All steps of `compile/MACHINE.md` are done. Functions made in a body are compile
 written (`compile/instances.ts`). Compiling is paid for by calls, and a call open on the machine may be taken over once it is
 paid for (`compile/MACHINE.md`, "When to compile and enter").
 
-Effects stay the machine's. A function that may perform one is compiled up to it, and gives back what is left of its body for the machine to go on with
-(`compile/EFFECTS.md`). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
+Compiled code performs effects that answer at once (`output.write`) itself, wherever they stand (2026-12-29, `compile/EFFECTS.md`, "Performing effects in compiled code"). The machine keeps each with its answer, so that a run that comes to
+nothing performs none again, and compares them. A loop that writes at each turn takes about a fifth of the machine's time or less. For effects that may wait, a function is compiled up to it, and gives back what is left of its body.
 
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
 **Proposed next, not yet agreed:**
 
-Compiled code that performs effects itself, where they are a line of a body: `compile/EFFECTS.md`, "Performing effects in compiled code" (2026-12-29). Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
+Compiled code that waits for effects answered later (`timer`, `http`), by way of continuations, and the other things that still go to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
 
 **Open:**
 
 - A loop still piles up where its first state takes more than about 130,000 steps, or decides a claim (`compile/README.md`, "Functions handed over"). An entry of its state that is never needed and refuses or does not end piles up too: about 0.4 of the machine's time.
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
-- A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
+- What performs and is put in a structure, or handed to a function that is a value, sends the call back to the machine (`compile/EFFECTS.md`, "What still goes to the machine").
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.

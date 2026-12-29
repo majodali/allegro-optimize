@@ -99,8 +99,8 @@ A list given back with its tail put off, and then gone through by another functi
 
 ## Not compiled
 
-Effects, `then` and the other primitives that order them, and cells: a function that comes to one is compiled up to it where the
-machine calls it, and gives back the rest (`EFFECTS.md`). Not compiled at all are modules and keys, fields with another rule, the outcome
+Effects that may wait, `then` around those, and cells: a function that comes to one is compiled up to it where the
+machine calls it, and gives back the rest. Effects that answer at once are performed in compiled code where the machine calls it (`EFFECTS.md`). Not compiled at all are modules and keys, fields with another rule, the outcome
 of a claim used as a value, a binding that reads itself other than through a
 function, and the primitive `bits.int`. Nor a function nested too deep for the
 compiler, which goes through it on the host's stack: a sum of 1,500 terms written out is.
@@ -118,7 +118,7 @@ being changed. Each function is compiled once for code that meets fields and onc
 - Answered as it was, it goes back as the kernel's own function.
 - **A primitive is a value too**, handed over or written: it is compiled as a function that calls it (`callingOf` in
   `lower.ts`), and goes back as the primitive. The machine refutes a field written on one, and so compiled code refuses it.
-  One that is not compiled, that performs an effect or orders effects, is not called in compiled code.
+  One that is not compiled, or that performs an effect which may wait, is not called in compiled code.
 - **What a call of one gives does not pile up.** In `fold(f, i - 1, f(acc, i))`, `f` may not need what it is given, so
   its call is put off, and after some thousand turns the host's stack ran out. A function that only does a little work that can
   neither refuse nor go on for long also has `now` (`runtime-js.ts`): it gives its value from arguments that

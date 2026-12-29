@@ -18,7 +18,7 @@ import { output, outputWrite } from "../next/launch/output.js";
 import { shipped } from "../next/prims/index.js";
 import { createCompiling, enteredBy } from "./enter.js";
 import { compile } from "./index.js";
-import { claimsDiffer, exported, kernelOf, program, ran, same, shown, STEPS, value, type Variant } from "./support.js";
+import { claimsDiffer, exported, kernelOf, program, ran, same, sameBoth, left, shown, STEPS, value, type Variant } from "./support.js";
 
 test("the speed programs are answered by compiled code, and no work is done twice", async () => {
   const typed = read(`${SPEED_DIR}/typed.alg`);
@@ -122,7 +122,7 @@ test("a claim rests on the capability a value came from, handed over or read by 
 
 test("a call that rests on a sample leaves the calls after it to compiled code, but for the next", async () => {
   const calls = [9, 2, 3, 4].map((n) => `claim(f(${n}, {v: x}) > 0)`).join("\n");
-  const s = await same(program(`x = if sample(n => n == n, [0, 1]) then 7 else 8\nf(n, a) => if n > 5 then n + a.v else n\n${SAY}say(x)\n${calls}`));
+  const s = await sameBoth(program(`x = if sample(n => n == n, [0, 1]) then 7 else 8\nf(n, a) => if n > 5 then n + a.v else n\n${SAY}say(x)\n${calls}`));
   assert.deepEqual([s.left["it may rest on an assumption, a sample or a limit"], s.answered], [1, 4]);
 });
 
@@ -279,7 +279,7 @@ test("a structure kept for one way of holding integers is not given to the other
 test("an argument with many entries is copied once, and not at each call", async () => {
   const from = performance.now();
   const lines = 1_500;
-  const { did, entered } = await ran(program(`${SAY}fill(l, n) => if n == 0 then l else fill(put(l, {}, n), n - 1)\nL = fill([], 60000)\nat(l, i) => get(l, i) + 0\ngo(i) =>\n  say(at(L, i))\n  if i == 0 then 0 else go(i - 1)\ngo(${lines - 1})`), "compiled");
+  const { did, entered } = await ran(program(`${SAY}fill(l, n) => if n == 0 then l else fill(put(l, {}, n), n - 1)\nL = fill([], 60000)\nat(l, i) => get(l, i) + 0\ngo(i) =>\n  say(at(L, i))\n  if i == 0 then 0 else go(i - 1)\ngo(${lines - 1})`), "compiled", undefined, true);
   assert.deepEqual([did.how.kind, did.lines.length, did.lines.at(-1)], ["completed", lines, "60000"]);
   assert.ok(entered!.answered >= lines);
   assert.ok(performance.now() - from < 5_000);
@@ -292,7 +292,7 @@ test("when a function is compiled, tried, and left alone for a while", async () 
       createKernel: () => (k = createCompiling(after)),
       program: emitTimed(program(SAY + text)).program,
       configuration: { ceiling: ["output"] },
-      target: { capabilities: [output], primitives: shipped },
+      target: { capabilities: [left], primitives: shipped },
     });
     assert.equal(end.kind, "completed", text);
     return { ...enteredBy(k!)!, lines };
@@ -462,7 +462,7 @@ const ANEW = "what it was handed is not compiled: it is made anew at each call";
 const turns300 = (acc: string): string => `go(i, acc) =>\n  if i == 0 then say(acc) else\n    output.write("")\n    go(i - 1, ${acc})\nsay(n) => output.write(int.text(n))\ngo(300, 0)`;
 
 test("a function made anew at each turn is compiled by itself once, and then as one with those after it", async () => {
-  const go = (turn: string) => same(program(`twice(f, x) => f(f(x))\n${turns300(turn)}`));
+  const go = (turn: string) => sameBoth(program(`twice(f, x) => f(f(x))\n${turns300(turn)}`));
   const called = await go("((x) => x + i)(acc)");
   assert.deepEqual([called.lines.slice(300), called.compiled <= 5, called.answered >= 299], [["45150"], true, true]);
   const handed = await go("twice((x) => x + i, acc)");
@@ -486,56 +486,59 @@ test("what is made in a body reads its own values, whatever they are and whichev
     ["what is never read may not end", "spin(n) => spin(n + 1)\nh(v) => (x) => if x < 0 then v else x + i\nsay(twice(h(spin(1)), 1))"],
     ["what it made is a structure of its own", "h(a) => (x) => {n: x.n + a, w: {i: a}}\nf(g) => twice(g, {n: 1}).n\nsay(f(h(i)))"],
   ] as [string, string, number?][]) {
-    const s = await same(turns(body));
+    const s = await sameBoth(turns(body));
     assert.equal(s.end.kind, "completed", what);
     assert.ok(s.answered >= least, `${what}: ${s.answered} ${JSON.stringify(s.left)}`);
     assert.equal(s.left[ANEW], undefined, what);
     assert.equal(s.left[NOT_TAKEN], undefined, what);
   }
   // One of them refutes: the machine says which, and why.
-  const refuted = await same(turns("say(twice((x) => x / (i - 4) + 1, 90))"));
+  const refuted = await sameBoth(turns("say(twice((x) => x / (i - 4) + 1, 90))"));
   assert.equal(refuted.lines.length, 8);
 });
 
 test("a claim rests on what the function handed to it has of its own, whichever call read it first", async () => {
   // The first turn makes the one that is compiled by itself. It has neither: claims are told by place, for all turns.
-  const own = await same(turns("h(v) => (x) => if x > 5 then v + x else x\nf = h(if i % 3 == 1 then nine else i)\nsay(twice(f, 1))\nclaim(twice(f, 2) == 2)\nclaim(twice(f, 9) > 0)\nclaim(twice(f, 8) > 0)\nclaim(twice(f, 2) == 2)"));
+  const own = await sameBoth(turns("h(v) => (x) => if x > 5 then v + x else x\nf = h(if i % 3 == 1 then nine else i)\nsay(twice(f, 1))\nclaim(twice(f, 2) == 2)\nclaim(twice(f, 9) > 0)\nclaim(twice(f, 8) > 0)\nclaim(twice(f, 2) == 2)"));
   assert.ok(own.answered >= 30);
-  const fn = await same(turns("h(g) => (x) => if x > 5 then g(x) else x\nf = h(if i % 2 == 1 then (x) => x / 2 else (x) => x + 1)\nsay(twice(f, 2))\nclaim(twice(f, 2) == 2)\nclaim(twice(f, 9) > 0)"));
+  const fn = await sameBoth(turns("h(g) => (x) => if x > 5 then g(x) else x\nf = h(if i % 2 == 1 then (x) => x / 2 else (x) => x + 1)\nsay(twice(f, 2))\nclaim(twice(f, 2) == 2)\nclaim(twice(f, 9) > 0)"));
   assert.ok(fn.answered >= 20);
-  const held = await same(turns("h(v) => (x) => v.a + x\nT = {f: h({a: nine + i}), b: 1}\nuse_it(t, x) => if x > 5 then t.f(x) else t.b\nclaim(use_it(T, 1) == 1)\nclaim(use_it(T, 9) > 0)\nclaim(use_it(T, 9) > 0)"));
+  const held = await sameBoth(turns("h(v) => (x) => v.a + x\nT = {f: h({a: nine + i}), b: 1}\nuse_it(t, x) => if x > 5 then t.f(x) else t.b\nclaim(use_it(T, 1) == 1)\nclaim(use_it(T, 9) > 0)\nclaim(use_it(T, 9) > 0)"));
   assert.ok(held.answered >= 30);
   // One that rests on a sample leaves those after it to compiled code.
-  const sampled = await same(turns("h(v) => (x) => if x > 5 then v + x else x\nf = h(if i == 9 then (if sample(n => n == n, [0, 1]) then 7 else 8) else i)\nclaim(twice(f, 9) > 0)"));
+  const sampled = await sameBoth(turns("h(v) => (x) => if x > 5 then v + x else x\nf = h(if i == 9 then (if sample(n => n == n, [0, 1]) then 7 else 8) else i)\nclaim(twice(f, 9) > 0)"));
   assert.ok(sampled.answered >= 10);
 });
 
 test("a claim written in a function made in a body is counted once for all that are made of it", async () => {
-  const s = await same(turns("f(x) =>\n  claim(x > 0 - i)\n  x + i\nsay(twice(f, 3))\nsay(twice((x) => id(f(x)), 4))", 30));
+  const s = await sameBoth(turns("f(x) =>\n  claim(x > 0 - i)\n  x + i\nsay(twice(f, 3))\nsay(twice((x) => id(f(x)), 4))", 30));
   assert.equal(s.claims.find((c) => c.decided === 124)?.refuted, 0);
   assert.ok(s.claims.length === 4 && s.answered >= 60 && s.left[ANEW] === undefined, JSON.stringify(s.left));
 });
 
 test("the functions made with a primitive are compiled as one, whichever it is", async () => {
-  const few = await same(turns("h(p) => (x) => p(x, i)\nsay(twice(h(int.add), 3))", 8));
+  const few = await sameBoth(turns("h(p) => (x) => p(x, i)\nsay(twice(h(int.add), 3))", 8));
   assert.ok(few.answered >= 8);
-  const many = await same(turns("h(p) => (x) => p(x, i)\nsay(twice(h(if i % 2 == 0 then int.add else int.sub), 3))", 40));
+  const many = await sameBoth(turns("h(p) => (x) => p(x, i)\nsay(twice(h(if i % 2 == 0 then int.add else int.sub), 3))", 40));
   assert.ok(many.left[ANEW] === undefined && many.answered >= 40 && many.compiled < 12, `${many.compiled} ${JSON.stringify(many.left)}`);
   // Called by the machine itself.
-  const called = await same(turns("h(p) => (x) => p(x, i)\nf = h(int.add)\nsay(f(3))", 40));
+  const called = await sameBoth(turns("h(p) => (x) => p(x, i)\nf = h(int.add)\nsay(f(3))", 40));
   assert.ok(called.answered >= 4 && called.compiled < 12, `${called.compiled}`);
 });
 
 test("a primitive handed over is called in compiled code, and an effect or an order of effects is not", async () => {
-  const fold = await same(program(`fold(f, i, acc) => if i == 0 then acc else fold(f, i - 1, f(acc, i))\n${SAY}say(fold(int.add, 100, 0))\nsay(fold(int.mul, 15, 1))\nsay(fold(int.sub, 9, 100))`));
+  const fold = await sameBoth(program(`fold(f, i, acc) => if i == 0 then acc else fold(f, i - 1, f(acc, i))\n${SAY}say(fold(int.add, 100, 0))\nsay(fold(int.mul, 15, 1))\nsay(fold(int.sub, 9, 100))`));
   assert.deepEqual(fold.lines, ["5050", "1307674368000", "55"]);
   assert.ok(fold.answered >= 3 && fold.share < 0.5, `${fold.answered} ${fold.share}`);
   // One that performs an effect may be handed over where nothing needs it. Where it is needed the call is the machine's.
-  const held = await same(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
+  const held = await sameBoth(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
   assert.deepEqual(held.lines, ["3", "called"]);
   assert.ok(held.answered >= 1);
   // `output.write` is an entry that is worked out, so it is seen for what it is.
   assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait", "what it was handed is not compiled: it performs an effect: output.write"], { "it may perform an effect or wait from the start": 1 }]);
+  // Where compiled code performs it, neither call is the machine's.
+  const itself = await same(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
+  assert.ok(itself.answered > held.answered && Object.keys(itself.not).length === 0, JSON.stringify(itself.left));
 });
 
 test("what a function handed over gives does not pile up in a long loop where it takes little work", async () => {
@@ -554,7 +557,7 @@ test("what a function handed over gives does not pile up in a long loop where it
 
 test("calls that wait for a call inside them are no failures", async () => {
   // Each turn needs what the turn before gives, so that all are open at once.
-  const { answered, lines } = await same(program("add(x, i) => x + i\n" + turns300("add(acc, i)")));
+  const { answered, lines } = await sameBoth(program("add(x, i) => x + i\n" + turns300("add(acc, i)")));
   assert.deepEqual([lines.slice(300), answered >= 299], [["45150"], true]);
 });
 

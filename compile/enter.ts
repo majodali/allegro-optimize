@@ -265,8 +265,9 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   };
   const compiled = (it: Known, fn: Fn): ReturnType<typeof entry> & {} => {
     const from = performance.now();
-    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, all, false);
-    const call = asOne ?? (entry(k, fn, all, true) as Exclude<typeof asOne, undefined>);
+    const performs = mayPerform(fn);
+    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, all, false, performs);
+    const call = asOne ?? (entry(k, fn, all, true, performs) as Exclude<typeof asOne, undefined>);
     code.set(fn, call);
     entered.ms += performance.now() - from;
     // All that are compiled as one count once.
@@ -389,3 +390,5 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
 
 /** The arguments are those of `enteringAfter`. */
 export const createCompiling = (after = AFTER, first = CREDIT, earned = EARNED): Kernel => machineWith(enteringAfter(after, first, earned));
+/** For tests: the machine evaluates again each call that was answered with effects in it, and ends with a fault where it would have performed others, or in another order. */
+export const createChecking = (): Kernel => machineWith(enteringAfter(0), true);

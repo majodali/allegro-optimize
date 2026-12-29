@@ -6,7 +6,7 @@
 // rest, which begin and take up the work the other parts do.
 
 import type { Advance, Cell, Kernel, Limits, Open, OpenCall, Result, Untouched, Value } from "./interface.js";
-import { INTERFACE_VERSION, InterfaceError } from "./interface.js";
+import { INTERFACE_VERSION, InterfaceError, KernelFault } from "./interface.js";
 import { CellV, Expr, Fn, Lazy, LimitReached, Refuted, ScopeV, Struct } from "./values.js";
 import type { Account, V } from "./values.js";
 import type { MachineState, Marks, OpenRecord, Parts, Reaching, Stack, Step } from "./machine-state.js";
@@ -44,6 +44,10 @@ export function makeObserver(m: MachineState) {
     m.pausedNow = true;
   };
 
+  /** What was performed for a call that ended at its limit is met by no one. */
+  const forgetPerformed = (): void => {
+    [m.performed, m.replayed] = [[], 0];
+  };
   /** Runs one piece of evaluation under a budget. A stack that runs out is a limit too. */
   const within = <T>(limits: Limits | undefined, body: () => T): { value: T | undefined; ended: "complete" | "limit"; steps: number } => {
     m.spent = 0;
@@ -51,11 +55,14 @@ export function makeObserver(m: MachineState) {
     m.deepest = 0;
     m.specializing = { calls: 0, steps: 0, instances: 0, parts: 0, written: 0 };
     m.budget = limits?.steps ?? Infinity;
-    m.attempts = m.withoutEffects = m.wasted = 0;
+    m.attempts = m.withoutEffects = m.wasted = m.asking = 0;
+    forgetPerformed();
     const was = m.evaluating;
     m.evaluating = true;
     try {
-      return { value: body(), ended: "complete", steps: m.spent };
+      const value = body();
+      if (m.replayed < m.performed.length) throw new KernelFault("compiled code performed an effect that the machine does not");
+      return { value, ended: "complete", steps: m.spent };
     } catch (e) {
       if (e instanceof LimitReached || e instanceof RangeError) return { value: undefined, ended: "limit", steps: m.spent };
       throw e;
@@ -328,6 +335,7 @@ export function makeObserver(m: MachineState) {
           try {
             tk.resume(t);
           } catch (e) {
+            forgetPerformed();
             // A spent budget ends the evaluation: what it had paused or waiting is dropped.
             mine.dead = true;
             // Where the call's own budget is spent too, the call has ended at its limit.

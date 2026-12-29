@@ -42,6 +42,13 @@ export interface Lent {
   wasted(steps: number): void;
   /** Ends the evaluation at its limit: the steps a call was given ran out. */
   spent(): never;
+  /**
+   * Performs an effect for compiled code, as the machine would here, and gives its answer and what that rests on. An effect of
+   * this call that was performed by a run which came to nothing is not performed again: it gives what it gave. Undefined where only the machine can tell the answer.
+   */
+  perform(by: Prim, args: readonly V[]): { readonly answer: V; readonly rest: Rest } | undefined;
+  /** The call now asked about is run from its start again: the effects performed in it are met again. */
+  again(): void;
   /** True where nothing happened since a call was opened that evaluating it again would do twice: no effect, no claim decided, and nothing waits. */
   untouched(call: OpenedCall): boolean;
 }
@@ -61,6 +68,13 @@ const plain = (v: V): boolean => (v instanceof Expr ? (v.fn instanceof Prim || v
  */
 export const askedFor = (v: Lazy): PutOff["call"] =>
   v instanceof PutOff && v.call !== undefined && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written))) ? v.call : undefined;
+/** An effect performed for an `Enter`, in the order of all of them. Without an answer or a refusal it was begun, and did not come back. */
+export interface Performed {
+  readonly by: Prim;
+  readonly args: readonly V[];
+  answer?: V;
+  refused?: string;
+}
 /** What is left to evaluate of a call, in place of its value: a part of a body, and the scope it is evaluated in. */
 export class Remaining {
   constructor(readonly part: V, readonly scope: ScopeV) {}
@@ -94,9 +108,32 @@ export function makeEntered(m: MachineState) {
     if (r instanceof TakenOver) throw r;
     return r instanceof OpenedCall ? new Call(openedGen(r, { machine }, scope), undefined) : inPlace(r, scope);
   };
+  /**
+   * Asks. Where the call is not answered, whoever evaluates it now meets the effects performed in it again, and takes what they gave (`effect` in
+   * machine-evaluation.ts). They are the next ones it comes to, as nothing else runs between: another than these is a fault, and is told.
+   */
+  const asked = (enter: Enter, fn: Fn, given: readonly V[], turn: number): ReturnType<Enter> => {
+    const [mark, before] = [m.replayed, m.from];
+    m.from = mark;
+    m.asking++;
+    let r: ReturnType<Enter>;
+    try {
+      r = enter(fn, m.core.writtenOf(fn), given, turn);
+    } catch (e) {
+      m.replayed = mark;
+      throw e;
+    } finally {
+      m.asking--;
+      m.from = before;
+    }
+    if (m.checking && m.replayed !== mark) r = undefined;
+    if (r === undefined || r instanceof Needed || r instanceof OpenedCall) m.replayed = mark;
+    ev.settle();
+    return r;
+  };
   /** A call that something else may answer. `machine` evaluates it here. */
   const entered = (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step): Step => {
-    const r = enter(fn, m.core.writtenOf(fn), given, 0);
+    const r = asked(enter, fn, given, 0);
     if (!(r instanceof Needed)) return answeredWith(r, scope, machine);
     const ctl: Ctl = {};
     return ev.framed(enteredGen(enter, fn, given, scope, machine, r, ctl), ctl);
@@ -150,7 +187,7 @@ export function makeEntered(m: MachineState) {
         givenUp();
         return machine();
       }
-      r = enter(fn, m.core.writtenOf(fn), given, turn);
+      r = asked(enter, fn, given, turn);
     }
     return answeredWith(r, scope, machine);
   };
@@ -167,11 +204,15 @@ export function makeEntered(m: MachineState) {
       throw new LimitReached();
     },
     answered: (claims, rests, steps) => {
+      // What is evaluated again is counted then.
+      if (m.checking && m.asking > 0 && m.replayed !== m.from) return;
       m.spent += steps;
       rests.forEach(ev.rest);
       if (claims.length > 0) m.happened++;
       for (const [claim, times] of claims) m.core.decidedElsewhere(claim, times, [{ kind: "kernel", variant: m.variant }, ...rests]);
     },
+    perform: (by, args) => ev.performFor(by, args),
+    again: () => void (m.replayed = m.from),
     untouched: (call) => call.open && call.happened === m.happened,
     literal: (v) => {
       if (v.done || v.busy || !(v.value instanceof Struct) || m.scratch !== undefined || m.programs !== undefined || m.ahead) return undefined;

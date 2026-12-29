@@ -227,9 +227,10 @@ import { makeEntered, type Entering } from "./machine-enter.js";
 
 /** Creates a machine. It does nothing until it is called. */
 export const createMachine: CreateKernel = () => machineWith(undefined);
-/** A machine that asks something else to answer calls in its place, where one is given. Without it, no call is handed over. */
-export const machineWith = (entering: Entering | undefined): Kernel => {
+/** A machine that asks something else to answer calls in its place, where one is given. Without it, no call is handed over. `checking`: it evaluates again what was answered with effects in it, and compares them. */
+export const machineWith = (entering: Entering | undefined, checking = false): Kernel => {
   const m = makeState();
+  m.checking = checking;
   if (entering !== undefined) m.variant = `${VARIANT}-compiled`;
   // The parts are made in this order: each makes what it holds as it is made, and the kernel numbers
   // some of those values in the order they are made.

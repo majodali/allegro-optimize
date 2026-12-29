@@ -14,8 +14,12 @@ const NOTHING: Needs = new Set();
 const union = (a: Needs, b: Needs): Needs => (a === "all" || b === "all" ? "all" : a.size === 0 ? b : b.size === 0 ? a : new Set([...a, ...b]));
 const both = (a: Needs, b: Needs): Needs => (a === "all" ? b : b === "all" ? a : new Set([...a].filter((x) => b.has(x))));
 
-export function needsOf(n: Node, memo: Map<Binding, Needs>): Needs {
-  const all = (of: readonly Node[]): Needs => of.reduce<Needs>((a, x) => union(a, needsOf(x, memo)), NOTHING);
+export function needsOf(n: Node, f: Func, memo: Map<Binding, Needs>): Needs {
+  // What is needed only after an effect may never end, and is not worked out before it.
+  const all = (of: readonly Node[]): Needs => {
+    const at = f.loud ? of.findIndex((x) => mayPerform(x, f)) : -1;
+    return (at < 0 ? of : of.slice(0, at + 1)).reduce<Needs>((a, x) => union(a, needsOf(x, f, memo)), NOTHING);
+  };
   switch (n.op) {
     case "word": case "text": case "truth": case "symbol": case "function": case "constant": case "structure": return NOTHING;
     case "param": return new Set([n.index]);
@@ -24,21 +28,92 @@ export function needsOf(n: Node, memo: Map<Binding, Needs>): Needs {
       let m = memo.get(n.binding);
       // It may be read again in its own value, by a function in that.
       if (m === undefined) memo.set(n.binding, new Set([n.binding]));
-      if (m === undefined) memo.set(n.binding, (m = union(new Set([n.binding]), needsOf(n.binding.value, memo))));
+      if (m === undefined) memo.set(n.binding, (m = union(new Set([n.binding]), needsOf(n.binding.value, f, memo))));
       return m;
     }
-    case "if": return union(needsOf(n.args[0], memo), both(needsOf(n.args[1], memo), needsOf(n.args[2], memo)));
+    case "if": {
+      const first = needsOf(n.args[0], f, memo);
+      return f.loud && mayPerform(n.args[0], f) ? first : union(first, both(needsOf(n.args[1], f, memo), needsOf(n.args[2], f, memo)));
+    }
     // What a claim guards is not started before the claim holds: it may not end where it does not.
-    case "claim": case "after": return needsOf(n.args[0], memo);
+    case "claim": case "after": case "relief": return needsOf(n.args[0], f, memo);
     case "call": return all(n.args.filter((_, i) => n.callee.strict.has(i)));
-    case "apply": return needsOf(n.args[0], memo);
+    case "apply": return needsOf(n.args[0], f, memo);
     // The entry put in is evaluated when it is read, and what a field holds too.
-    case "write": return needsOf(n.args[0], memo);
+    case "write": return needsOf(n.args[0], f, memo);
     case "carried": case "put": return all(n.args.slice(0, 2));
-    case "let": return needsOf(n.body, memo);
+    case "let": return needsOf(n.body, f, memo);
     // What is needed only after an effect may never end: it is not worked out before.
     case "rest": return all(n.args.slice(n.reads));
     default: return all(n.args);
+  }
+}
+
+/** True where evaluating an expression may perform an effect. */
+export function mayPerform(n: Node, f: Func): boolean {
+  switch (n.op) {
+    case "perform": return true;
+    case "param": return f.performing.has(n.index);
+    case "bound": return n.binding.performs;
+    case "call": return n.callee.performs;
+    // What stands in them is put off, and performs nothing when it is worked out (`quietly` in runtime-js.ts).
+    case "function": case "structure": case "constant": return false;
+    case "apply": case "spread": return f.loud;
+    case "put": return n.args.slice(0, 2).some((x) => mayPerform(x, f));
+    case "write": case "relief": return mayPerform(n.args[0], f);
+    default: return partsOf(n).some((x) => mayPerform(x, f));
+  }
+}
+/** The name that is evaluated before all else in an expression; undefined where it is none. */
+export function firstOf(n: Node): Binding | undefined {
+  switch (n.op) {
+    case "bound": return n.binding;
+    case "let": return firstOf(n.body);
+    case "param": case "function": case "structure": case "constant": case "call": case "rest": return undefined;
+    default: return partsOf(n).length === 0 ? undefined : firstOf(partsOf(n)[0]);
+  }
+}
+/** What may perform, from "nothing" up, until nothing changes. */
+function findPerforming(funcs: readonly Func[]): void {
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const f of funcs) {
+      each(f, (n) => {
+        const [to, first] = n.op === "call" ? [n.callee, 0] : n.op === "function" ? [n.func, n.func.arity] : [undefined, 0];
+        if (to !== undefined) partsOf(n).forEach((a, i) => {
+          if (!to.performing.has(first + i) && mayPerform(a, f)) changed = to.performing.add(first + i) !== undefined;
+        });
+        if (n.op === "bound" && !n.binding.performs && mayPerform(n.binding.value, f)) changed = n.binding.performs = true;
+      });
+      if (!f.performs && mayPerform(f.body, f)) changed = f.performs = true;
+    }
+  }
+  // What performs is worked out where it is needed, and not before.
+  for (const f of funcs) f.performing.forEach((i) => f.strict.delete(i));
+}
+/** Which functions are called only where their value is the first one's. */
+function findOutermost(funcs: readonly Func[]): void {
+  for (const f of funcs) f.outermost = !f.constant;
+  for (let changed = true; changed; ) {
+    changed = false;
+    const not = (f: Func): void => {
+      if (f.outermost) changed = !(f.outermost = false);
+    };
+    for (const f of funcs) {
+      const last = new Set<Node>();
+      const walk = (n: Node): void => {
+        last.add(n);
+        if (n.op === "let") walk(n.body);
+        if (n.op === "if") n.args.slice(1).forEach(walk);
+        if (n.op === "claim" || n.op === "after") walk(n.args[1]);
+        if (n.op === "relief") walk(n.args[0]);
+      };
+      walk(f.body);
+      each(f, (n) => {
+        if (n.op === "function") not(n.func);
+        if (n.op === "call" && !(f.outermost && last.has(n))) not(n.callee);
+      });
+    }
   }
 }
 
@@ -47,7 +122,7 @@ function findStrict(funcs: readonly Func[]): void {
   for (let changed = true; changed; ) {
     changed = false;
     for (const f of funcs) {
-      const n = needsOf(f.body, new Map());
+      const n = needsOf(f.body, f, new Map());
       if (n !== "all") for (const i of [...f.strict]) if (!n.has(i)) changed = f.strict.delete(i);
     }
   }
@@ -83,6 +158,7 @@ export function givesOf(n: Node, f: Func, bound: (b: Binding) => Gives = (b) => 
     case "spelling": return "text";
     case "if": return meet(givesOf(n.args[1], f, bound, result), givesOf(n.args[2], f, bound, result));
     case "claim": case "after": return givesOf(n.args[1], f, bound, result);
+    case "relief": return givesOf(n.args[0], f, bound, result);
     case "call": return result(n.callee);
     case "let": return givesOf(n.body, f, bound, result);
     case "refuse": case "rest": return undefined;
@@ -101,6 +177,7 @@ export function carriesOf(n: Node, f: Func): boolean {
     case "constant": return n.func.resultCarries;
     case "if": return carriesOf(n.args[1], f) || carriesOf(n.args[2], f);
     case "claim": case "after": return carriesOf(n.args[1], f);
+    case "relief": return carriesOf(n.args[0], f);
     case "let": return carriesOf(n.body, f);
     default: return false;
   }
@@ -145,13 +222,14 @@ function demands(funcs: readonly Func[]): Map<Func, Set<Use>[]> {
     }
     if (n.op === "if") return [n.args[1], n.args[2]].map((x) => ask(x, kind, f)).some((x) => x);
     if (n.op === "claim" || n.op === "after") return ask(n.args[1], kind, f);
+    if (n.op === "relief") return ask(n.args[0], kind, f);
     return n.op === "let" && ask(n.body, kind, f);
   };
   const handed: [arg: Node, from: Func, to: Set<Use>][] = [];
   for (const f of funcs) if (f.fields) {
     ask(f.body, "whole", f);
     each(f, (n) => {
-      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : n.op === "rest" ? n.args.slice(0, n.reads) : [];
+      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : n.op === "rest" ? n.args.slice(0, n.reads) : n.op === "relief" ? n.args.slice(1) : [];
       for (const a of kept) ask(a, "whole", f);
     });
   }
@@ -162,6 +240,7 @@ function demands(funcs: readonly Func[]): Map<Func, Set<Use>[]> {
     // What is looked into may be of any kind, though where it is a number it is used as one.
     if (/^(get|count|kind|key|put|spelling|apply|spread|carried)$/.test(n.op)) ask(partsOf(n)[0], "any", f);
     if (n.op === "spread") ask(n.args[1], "any", f);
+    if (n.op === "perform") for (const a of n.args) ask(a, "any", f);
     // Two values of any kinds may be compared: that tells nothing of either.
     if (n.op === "call") n.args.forEach((a, i) => handed.push([a, f, (of.get(n.callee) as Set<Use>[])[i]]));
     if (n.op === "function") n.args.forEach((a, i) => handed.push([a, f, (of.get(n.func) as Set<Use>[])[n.func.arity + i]]));
@@ -202,6 +281,10 @@ const fits = (n: Node, kind: Kind, f: Func): boolean => {
 };
 
 export function infer(funcs: readonly Func[]): void {
+  if (funcs[0].loud) {
+    findPerforming(funcs);
+    findOutermost(funcs);
+  }
   findStrict(funcs);
   if (funcs[0].fields) findCarries(funcs);
   const uses = demands(funcs);

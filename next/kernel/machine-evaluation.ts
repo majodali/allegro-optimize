@@ -16,7 +16,19 @@ import { Call, Signal, Task, merge } from "./machine-state.js";
 import type { Tasks } from "./machine-tasks.js";
 import type { Rules } from "./machine-rules.js";
 import type { Specializer } from "./machine-specializer.js";
-import { askedFor, NotAhead, PutOff, type Entered } from "./machine-enter.js";
+import { askedFor, NotAhead, PutOff, type Entered, type Performed } from "./machine-enter.js";
+
+/** The same data: what an effect was given, and what it is given now. A field on it is not looked at, as compiled code hands over none. */
+const sameData = (a: V, b: V): boolean => {
+  if (a instanceof Lazy) return sameData(a.value, b);
+  if (b instanceof Lazy) return sameData(a, b.value);
+  if (a instanceof Bits && b instanceof Bits) return a.bitLength === b.bitLength && a.bytes.length === b.bytes.length && a.bytes.every((x, i) => x === b.bytes[i]);
+  if (a instanceof Quoted && b instanceof Quoted) return a.inner === b.inner;
+  if (a instanceof Struct && b instanceof Struct) return a.entries.length === b.entries.length && a.entries.every(([k, e], i) => (k === b.entries[i][0] || (k !== null && b.entries[i][0] !== null && sameData(k, b.entries[i][0] as V))) && sameData(e, b.entries[i][1]));
+  return a === b;
+};
+/** Throws, as a stack that runs out does, where the host has no room for so many calls more. */
+const roomFor = (calls: number): number => (calls === 0 ? 0 : 1 + roomFor(calls - 1));
 
 /** Makes the evaluator of one machine, over its state record. */
 export function makeEvaluation(m: MachineState) {
@@ -1197,10 +1209,9 @@ export function makeEvaluation(m: MachineState) {
       if (d.purity === "effectful" && observed()) tell(v, { kind: "effect", capability: d.capability, operation: d.part });
       const before = m.running;
       m.running = d.purity === "effectful" ? what : undefined;
-      if (d.purity === "effectful") m.happened++;
       let r: V;
       try {
-        r = into(d.run(args.map(out), context), "what a primitive returned");
+        r = d.purity === "effectful" ? effect(fn, args) : into(d.run(args.map(out), context), "what a primitive returned");
       } catch (e) {
         if (e instanceof Refusal) return new Refuted(e.reason, undefined);
         throw e;
@@ -1209,6 +1220,60 @@ export function makeEvaluation(m: MachineState) {
       }
       return r instanceof CellV ? r : fielded(fn, args, asData(r, "what a primitive returned"), scope);
     });
+  };
+
+  /**
+   * Performs an effect, once: where an `Enter` performed it in a run of this call that came to nothing, it gives what it gave then
+   * (`asked` in machine-enter.ts). Such effects are the next ones met, in their order. One that differs would be done twice, or another lost, so the evaluation ends there with a fault.
+   */
+  const effect = (by: Prim, args: readonly V[]): V => {
+    m.happened++;
+    if (m.replayed < m.performed.length) {
+      const was = m.performed[m.replayed];
+      const name = (p: Prim): string => (p.declaration.purity === "effectful" ? `${p.declaration.capability}.${p.declaration.part}` : p.declaration.name);
+      if (was.by !== by || was.args.length !== args.length || !was.args.every((a, i) => sameData(a, args[i]))) throw new KernelFault(`compiled code performed ${name(was.by)} where the machine performs ${name(by)}, or with other arguments`);
+      if (was.answer === undefined && was.refused === undefined) throw new KernelFault(`${name(by)} was begun and did not come back: it is not known whether it was performed`);
+      m.replayed++;
+      settle();
+      if (was.refused !== undefined) throw new Refusal(was.refused);
+      return was.answer as V;
+    }
+    const it: Performed = { by, args };
+    if (m.asking > 0) m.replayed = m.performed.push(it);
+    try {
+      const r = into(by.declaration.run(args.map(out), context), "what a primitive returned");
+      return (it.answer = r instanceof CellV ? r : asData(r, "what a primitive returned"));
+    } catch (e) {
+      if (e instanceof Refusal) it.refused = e.reason;
+      throw e;
+    }
+  };
+  /** Lets go of the effects that no one meets again: those before the ones to be met, once no call is being asked about. */
+  const settle = (): void => {
+    if (m.asking > 0 || m.performed.length === 0) return;
+    if (m.replayed === m.performed.length) [m.performed, m.replayed] = [[], 0];
+    else if (m.replayed > 1024) [m.performed, m.replayed] = [m.performed.slice(m.replayed), 0];
+  };
+  /** An effect as `Lent` has it. */
+  const performFor = (by: Prim, args: readonly V[]): { readonly answer: V; readonly rest: Rest } | undefined => {
+    const d = by.declaration;
+    if (d.purity !== "effectful" || d.arity !== args.length || asksRules(by, args) || !args.every(knownInFull)) return undefined;
+    if (m.withoutEffects > 0) throw new NotAhead();
+    // The host's stack may be nearly used up here. It must not run out once the effect is begun: whether it was performed would not be known.
+    roomFor(300);
+    let what = restOfPrimitive.get(d);
+    if (what === undefined) restOfPrimitive.set(d, (what = { kind: "capability", capability: d.capability, part: d.part }));
+    const before = m.running;
+    m.running = what;
+    try {
+      const answer = effect(by, args);
+      return answer instanceof CellV ? undefined : { answer, rest: what };
+    } catch (e) {
+      if (e instanceof Refusal) return undefined;
+      throw e;
+    } finally {
+      m.running = before;
+    }
   };
 
   /**
@@ -1745,7 +1810,7 @@ export function makeEvaluation(m: MachineState) {
     wire: (parts: Parts): void => {
       ({ tk, ru, sp, en } = parts);
     },
-    ownerOf, found, rest, bounce, framed, CLAIM, after, needStep, claimWaits, evaluate, applied, openingGen,
+    ownerOf, found, rest, bounce, framed, CLAIM, after, needStep, claimWaits, evaluate, applied, openingGen, settle, performFor,
   };
 }
 
