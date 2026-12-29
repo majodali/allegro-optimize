@@ -531,7 +531,8 @@ test("a primitive handed over is called in compiled code, and an effect or an or
   const held = await same(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
   assert.deepEqual(held.lines, ["3", "called"]);
   assert.ok(held.answered >= 1);
-  assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait"], { "it may perform an effect or wait from the start": 1 }]);
+  // `output.write` is an entry that is worked out, so it is seen for what it is.
+  assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait", "what it was handed is not compiled: it performs an effect: output.write"], { "it may perform an effect or wait from the start": 1 }]);
 });
 
 test("what a function handed over gives does not pile up in a long loop where it takes little work", async () => {

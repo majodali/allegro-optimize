@@ -12,7 +12,7 @@
 
 import type { Kernel, Limits, Rest, Value } from "../next/kernel/interface.js";
 import { Remaining, type Lent } from "../next/kernel/machine-enter.js";
-import { Bits, CellV, Fn, type Expr, KernelPrim, Lazy, NameRef, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
+import { Bits, CellV, Fn, Expr, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
 import { Unsupported, type Func, type Kind, type Left } from "./ir.js";
@@ -317,15 +317,20 @@ const boundTo = (name: Sym, from: NameRef["scope"], rests?: Reads): V | undefine
   }
   return undefined;
 };
+/** So many entries are read, one in another, to find a value. Where a loop hands on what it does not need they stand in each other without end, and each call would go through them all. */
+const READS = 8;
+/** In a structure of more entries than this, one is not looked for: that is to cost next to nothing. */
+const LOOKED_THROUGH = 16;
 /**
  * Through what stands for a value that is worked out, to the value; undefined where it is not. Nothing is
- * evaluated here. A type is written on a value as a name not yet looked up, so a name is. `rests` gets what it rests on.
+ * evaluated here. A type is written on a value as a name not yet looked up, so a name is, and so is an entry read in a
+ * structure that is worked out. `rests` gets what it rests on.
  */
-const settled = (v: V, rests?: Reads): V | undefined => {
+const settled = (v: V, rests?: Reads, room = { reads: READS }): V | undefined => {
   for (;;) {
     if (v instanceof Lazy) {
       const x: V = v.value;
-      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests) : x instanceof Sym ? boundTo(x, v.scope, rests) : undefined;
+      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests) : x instanceof Sym ? boundTo(x, v.scope, rests) : x instanceof Expr ? entryRead(x, v.scope, rests, room) : undefined;
       if (to === undefined) return undefined;
       if (rests !== undefined) for (const r of v.rests) rests.add(r);
       v = to;
@@ -339,6 +344,31 @@ const settled = (v: V, rests?: Reads): V | undefined => {
     } else return v;
   }
 };
+/**
+ * What `r.x`, `r[0]` or `r.x.y` reads, as the structure holds it, where the structure is worked out and that is plain to see. Left out, and so for the
+ * machine to work out: a structure that carries a field some rule may hand on, one with a key that is private or not worked out, and an entry that is not there.
+ */
+function entryRead(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+  if (--room.reads < 0 || !(x.fn instanceof KernelPrim && x.fn.name === "get") || x.args.length !== 2) return undefined;
+  const [of, key] = x.args;
+  const from = of instanceof Param ? scope.params?.get(of) : of instanceof Expr ? entryRead(of, scope, rests, room) : of instanceof Lazy || of instanceof NameRef ? of : undefined;
+  const s = from === undefined ? undefined : settled(from, rests, room);
+  if (!(s instanceof Struct) || (s.fields !== undefined && ![...s.fields.keys()].every(droppedByAll))) return undefined;
+  const { items, length } = s.shared ?? { items: s.entries, length: s.entries.length };
+  if (length > LOOKED_THROUGH) return undefined;
+  const name = key instanceof Quoted ? key.inner : undefined;
+  const place = key instanceof Bits && key.bitLength === 64 && key.fields === undefined ? Number(new DataView(key.bytes.buffer, key.bytes.byteOffset, 8).getBigInt64(0)) : undefined;
+  if (!(name instanceof Sym) && place === undefined) return undefined;
+  let found: V | undefined;
+  for (let i = 0; i < length; i++) {
+    const [k, e] = items[i];
+    const at = k === null ? null : settled(k);
+    if (at !== null && !(at instanceof Sym)) return undefined;
+    if (place === undefined ? at === name : i === place) found = e;
+  }
+  // What is not a value there is evaluated in a scope that is not known here.
+  return found instanceof Lazy || found instanceof NameRef || found instanceof Bits || found instanceof Quoted || found instanceof Struct || found instanceof Fn || isPrimitive(found) ? found : undefined;
+}
 /**
  * True where what was handed over is worked out, and can be taken at once though nothing may need it: that costs next to
  * nothing, refuses nothing, and makes no claim weaker.

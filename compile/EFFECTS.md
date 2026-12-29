@@ -119,9 +119,10 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 | a list as the state of a loop that writes now and then, 200 turns | 1.35 | 0.83 to 0.98 |
 | a stream read by a loop that writes at each turn | 0.10 | 0.09 |
 
-- **The loop split by hand gains less than it could.** Its sum is handed over as `r.acc`, not worked out yet, so 1,000 additions pile up as values put off, and the machine
-  works them out at the line. Where the loop also needs the sum at each turn it takes 0.05, with step 4 or without. This is the trouble with work done early
-  (item 2 of what `CLAUDE.md` proposes).
+- **The loop split by hand gained less than it could.** Its sum is handed over as `r.acc`. That did not count as worked out, so 1,000 additions piled up as values put off, and
+  the machine worked them out at the line. Since 2026-12-29 an entry read in a structure that is worked out is at hand (`entryRead` in `index.ts`): 0.50 before and 0.04 with it,
+  in one run of each, and 0.49 and 0.06 where the entries are read by place.
+- **What is worked out from such an entry still piles up:** where `r.acc + 1` is handed on it is 0.51, as before.
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now

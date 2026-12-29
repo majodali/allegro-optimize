@@ -88,6 +88,43 @@ test("a refutation and an endless sum in what is put off are met only where it i
   }
 });
 
+test("an entry that is worked out is at hand where it is handed over as read, and what is made of it does not pile up", async () => {
+  // The state of each round is read from what the last one gave. The machine makes each call of `pure`, which does not need `acc`.
+  const loop = (made: string, i: string, acc: string, first = "go(1999, 0)") =>
+    `pure(i, acc) => if i % 200 == 0 then ${made} else pure(i - 1, acc + i)\ngo(i, acc) =>\n  r = pure(i, acc)\n  say(${acc})\n  if ${i} == 0 then 0 else go(${i} - 1, ${acc})\n${first}`;
+  for (const text of [
+    loop("{i: i, acc: acc + i * 2}", "r.i", "r.acc"),
+    loop("[i, acc + i * 2]", "r[0]", "r[1]"),
+    loop("{i: i, s: {l: [acc + i * 2, 1]}}", "r.i", "r.s.l[0]"),
+    // Handed on through a parameter.
+    "pure(i, acc) => if i % 200 == 0 then {i: i, acc: acc + i * 2} else pure(i - 1, acc + i)\ngo(r) =>\n  say(r.acc)\n  if r.i == 0 then 0 else go(pure(r.i - 1, r.acc))\ngo(pure(1999, 0))",
+  ]) {
+    const { share } = await given(text);
+    // A step for each turn is 0.16 of them, and 0.29 where the machine adds up.
+    assert.ok(share < 0.2, `${text}: ${share} of the machine's steps`);
+  }
+});
+
+test("an entry handed over as read keeps what it rests on, and is nothing where it is not one", async () => {
+  const defs = "nothing(on) => []\nof_first(on) => if count(on.args) == 0 then [] else on.args[0]\nmark = register(`mark, nothing)\nunit = register(`unit, of_first)\nheld(x) => carried(x, `mark, 0)\nunit_of(x) => carried(x, `unit, 0)\nup(x) => if x > 5 then x else up(x + 2)\npos(x) =>\n  claim(x > 0)\n  x\nspin(n) => spin(n + 1)\nsay(mark(1, 1) + unit(1, 1))\nf(i, x) => if i == 0 then {a: pos(x + 1), b: x} else f(i - 1, x)\n// What is made of x is worked out at once where x is at hand.\nmore(i, x) => if i == 0 then {b: x + 1, c: x} else more(i - 1, x)\n";
+  for (const [text, least] of [
+    // What the entry rests on is what the claim does: a division, and an assumption.
+    ["r = {a: up(9 / 2), b: up(40 / 9)}\nsay(r.a)\ny = f(3, r.a)\nsay(y.a)\nsay(y.b)\nclaim(more(3, r.a).b > 1)\nsay(more(3, r.b).b)", 1],
+    ["r = {a: up(assumed(9)), b: 1}\nassumed(x) =>\n  assume(x == 9)\n  x\nsay(r.a)\ny = f(3, r.a)\nsay(y.b)\nsay(y.a)\nclaim(more(3, r.a).b > 1)", 0],
+    // What a structure carries, and what its entry does.
+    ["r = unit({a: mark(up(1), 4), b: 2}, 3)\nsay(r.a)\ny = f(3, r.a)\nsay(held(y.b))\nsay(unit_of(y.b))\nsay(y.a)\nz = more(3, r.a)\nsay(z.b)\nsay(held(z.c) + unit_of(z.b))", 0],
+    ["r = mark({a: mark(up(1), 4), b: 2}, 5)\nsay(r.a)\ny = f(3, r.a)\nsay(held(y.b))\nsay(held(r))\nsay(y.a)\nz = more(3, r.a)\nsay(z.b)\nsay(held(z.c) + unit_of(z.b))", 1],
+    ["r = {a: mark(up(1), 4), b: 2}\nsay(r.a)\ny = f(3, r.a)\nsay(held(y.b))\nsay(y.a)", 0],
+    // An entry that is not there, or never ends, is met only where it is needed.
+    ["r = {a: up(1), b: spin(1)}\nsay(r.a)\nfirst(i, x, y) => if i == 0 then x else first(i - 1, x, y)\nsay(first(4, r.a, r.b))\nsay(first(4, r.a, r.c))\nsay(first(4, r.a, r[2]))\nsay(first(4, r.a, r[0 - 1]))", 4],
+    ["r = {a: up(1), b: 2}\nsay(r.a)\nsay(f(3, r.c).a)", 0],
+    // Another primitive that takes a structure and a place, and a list whose entries a longer one shares.
+    ["g(i, x) => if i == 0 then {b: if x == `x then 1 else 0} else g(i - 1, x)\nr = {x: up(1), b: 2}\nsay(r.x)\nsay(g(3, key(r, 0)).b)", 1],
+    ["a = put(put([], [], up(1)), [], 3)\nb = put(a, [], up(2))\nsay(count(a) + b[2] + a[0])\nsay(more(3, b[2]).b)\nsay(more(3, a[2]).b)", 1],
+    ["r = [up(1), 2]\nsay(r[0])\nsay(f(3, r[2]).b)", 0],
+  ] as const) await given(defs + text, least);
+});
+
 // ---- Programs made at random --------------------------------------------------
 
 function chance(seed: number): (n: number) => number {
@@ -137,7 +174,9 @@ function lazily(below: (n: number) => number): string {
     return [...lines, `    ${box(v, 2, names)}`].join("\n");
   };
   const reads = ["a", "b", "t.a", "t.b", "t.t.a", "t.t.b", "t.t.t.b"];
-  const uses = names.flatMap((f, i) => [`r${i} = ${f}(${1 + below(4)}, ${below(12)}, nil)`, ...Array.from({ length: 1 + below(3) }, () => (below(3) === 0 ? `say(two(r${i}))` : `say(r${i}.${pick(reads)})`))]);
+  // What one gave is handed to the next as read, worked out by then or not.
+  const from = (i: number): string => (i === 0 || below(3) === 0 ? `${below(12)}, nil` : `r${below(i)}.${pick(reads)}, ${pick([`r${below(i)}`, `r${below(i)}.t`, "nil"])}`);
+  const uses = names.flatMap((f, i) => [`r${i} = ${f}(${1 + below(4)}, ${from(i)})`, ...Array.from({ length: 1 + below(3) }, () => (below(3) === 0 ? `say(two(r${i}))` : `say(r${i}.${pick(reads)})`))]);
   return `${SAY}spin(n) => spin(n + 1)\nup(x) => if x > 5 then x else up(x + 2)\npos(x) =>\n  claim(x > 0 - 1000)\n  x\nnil = {a: 1, b: 2, t: {a: 3, b: 4, t: {a: 5, b: 6, t: {a: 7, b: 8, t: 0}}}}\ntwo(s) => s.a + s.t.a\n${names.map((f) => `${f}(n, x, s) =>\n${body()}`).join("\n")}\n${uses.join("\n")}`;
 }
 const RANDOM = Number(process.env.LAZILY ?? 50);
