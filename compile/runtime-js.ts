@@ -241,7 +241,15 @@ function sameSeen(a, b) { return typeof a !== "object" && typeof a === typeof b 
 function nothing() { return undefined; }
 function nowOf(f, arity) { return f instanceof Code && f.arity === arity && f.now !== undefined ? f.now : nothing; }
 function joinSeen(a, b) { return typeof a === "string" && typeof b === "string" && a.length + b.length <= 1024 ? a + b : undefined; }
-function floatSeen(a, b, f) { return a instanceof Float && b instanceof Float ? f(a.x, b.x) : undefined; }
+// Nothing tells the kind of 64 bits handed over. Here they are read as a float, as the primitive reads them. Which
+// pattern stands for what is not a number does not matter, as what is worked out from any of them is the same.
+function floatIn(x) {
+  if (x instanceof Float) return x.x;
+  if (typeof x !== "number" && typeof x !== "bigint" && !(typeof x === "string" && x.length === 8)) return undefined;
+  put(x);
+  return word.getFloat64(0);
+}
+function floatSeen(a, b, f) { return (a = floatIn(a)) !== undefined && (b = floatIn(b)) !== undefined ? f(a, b) : undefined; }
 `;
 
 const OWN: Readonly<Record<Mode, string>> = {

@@ -95,6 +95,10 @@ test("an entry that is worked out is at hand where it is handed over as read, an
   for (const text of [
     loop("{i: i, acc: acc + i * 2}", "r.i", "r.acc"),
     loop("[i, acc + i * 2]", "r[0]", "r[1]"),
+    loop("{i: i, acc: acc + i * 2}", "r.i", "r.acc").replace("r.acc)\ngo(1999", "(r.acc * 7 + r.i) % 1003 - 1)\ngo(1999"),
+    loop("{i: i, acc: acc + i * 2}", "r.i", "r.acc").replace("r.acc)\ngo(1999", "0 - r.acc / 3)\ngo(1999"),
+    // Floats, whose kind nothing tells until they are added.
+    "pure(i, acc) => if i % 200 == 0 then {i: i, acc: float.add(acc, 0.5)} else pure(i - 1, float.add(acc, 1.5))\ngo(i, acc) =>\n  r = pure(i, acc)\n  output.write(float.text(r.acc))\n  if r.i == 0 then 0 else go(r.i - 1, float.mul(r.acc, 0.5))\ngo(1999, 0.25)",
     loop("{i: i, s: {l: [acc + i * 2, 1]}}", "r.i", "r.s.l[0]"),
     // Handed on through a parameter.
     "pure(i, acc) => if i % 200 == 0 then {i: i, acc: acc + i * 2} else pure(i - 1, acc + i)\ngo(r) =>\n  say(r.acc)\n  if r.i == 0 then 0 else go(pure(r.i - 1, r.acc))\ngo(pure(1999, 0))",
@@ -123,6 +127,29 @@ test("an entry handed over as read keeps what it rests on, and is nothing where 
     ["a = put(put([], [], up(1)), [], 3)\nb = put(a, [], up(2))\nsay(count(a) + b[2] + a[0])\nsay(more(3, b[2]).b)\nsay(more(3, a[2]).b)", 1],
     ["r = [up(1), 2]\nsay(r[0])\nsay(f(3, r[2]).b)", 0],
   ] as const) await given(defs + text, least);
+});
+
+test("arithmetic on what is worked out is at hand where it is handed over, and is what the machine makes of it", async () => {
+  const defs = "nothing(on) => []\nof_first(on) => if count(on.args) == 0 then [] else on.args[0]\nmark = register(`mark, nothing)\nunit = register(`unit, of_first)\nunit_of(x) => carried(x, `unit, 0)\nheld(x) => carried(x, `mark, 0)\nup(x) => if x > 5 then x else up(x + 2)\nspin(n) => spin(n + 1)\nsay(mark(1, 1) + unit(1, 1))\nmore(i, x) => if i == 0 then {b: x + 1, c: x} else more(i - 1, x)\nfirst(i, x, y) => if i == 0 then x else first(i - 1, x, y)\nkept(i, x, y) => if i == 0 then {b: x, c: y + 1} else kept(i - 1, x, y)\nr = {a: up(1), b: up(20), z: up(6) - 6}\nsay(r.a + r.b + r.z)\n";
+  for (const text of [
+    // Each operation, and what wraps.
+    "say(more(3, r.a * r.b - 3).b)\nsay(more(3, (r.a + r.b) / 4).b)\nsay(more(3, (0 - r.b) % 6).b)\nsay(more(3, int.neg(r.a)).b)",
+    "say(more(3, r.a * 9223372036854775807).b)\nsay(more(3, r.b + 9223372036854775807).b)\nsay(more(3, r.b * 4503599627370497).b)",
+    // What a claim rests on: the primitives of the argument too.
+    "claim(more(3, r.a * r.b).b > 1)\nclaim(more(3, r.b / 3).b > 1)\nclaim(more(3, int.neg(r.b)).b < 1)",
+    // A field that a rule hands on, and one that none does.
+    "q = {a: unit(up(1), 3), b: mark(up(1), 4)}\nsay(q.a + q.b)\nx = more(3, q.a + 1)\nsay(unit_of(x.b) * 10 + unit_of(x.c))\nsay(x.b)\ny = more(3, q.b + 1)\nsay(held(y.c))\nsay(y.b)",
+    // What refuses, or is no arithmetic, or never ends is met only where it is needed.
+    "say(first(4, r.a, r.b / r.z))\nsay(first(4, r.a, r.b % r.z))\nsay(first(4, r.a, r + 1))\nsay(first(4, r.a, \"text\" + 1))\nsay(first(4, r.a, spin(1) + 1))\nk = kept(4, r.a, r.b / r.z)\nsay(k.b)",
+  ]) await given(defs + text);
+  for (const wrong of ["int.add(r.a)", "int.add(r.a, 1, 2)", "r.b / r.z", "r + 1", "\"text\" + 1"]) assert.equal((await same(program(`${SAY}${defs}say(kept(4, r.a, ${wrong}).c)`), 2)).end.kind, "refuted", wrong);
+  // The same where nothing needs it: the call is answered.
+  for (const wrong of ["int.add(r.a)", "r.b / r.z", "r + 1", "spin(1) + 1"]) assert.equal((await given(`${defs}say(kept(4, r.a, ${wrong}).b)`)).end.kind, "completed", wrong);
+  // What is not a number, too.
+  await given("add(i, x) => if i == 0 then {b: x, c: i} else add(i - 1, float.add(x, 1.5))\nr = add(3, float.div(0.0, 0.0))\nsay(r.c)\ny = add(3, float.sub(r.b, 1.0))\noutput.write(float.text(y.b))");
+  // A sum that nothing needs is handed on 1,500 times: each call looks a little way into it, and no further.
+  const chain = await given("f(x, i) => {b: i, c: x + 1}\ngo(i, x) =>\n  say(f(x, i).b)\n  if i == 0 then say(x) else go(i - 1, x + 1)\ngo(1500, 5)", 0);
+  assert.equal(chain.lines.at(-1), "1505");
 });
 
 // ---- Programs made at random --------------------------------------------------
@@ -175,7 +202,11 @@ function lazily(below: (n: number) => number): string {
   };
   const reads = ["a", "b", "t.a", "t.b", "t.t.a", "t.t.b", "t.t.t.b"];
   // What one gave is handed to the next as read, worked out by then or not.
-  const from = (i: number): string => (i === 0 || below(3) === 0 ? `${below(12)}, nil` : `r${below(i)}.${pick(reads)}, ${pick([`r${below(i)}`, `r${below(i)}.t`, "nil"])}`);
+  const sum = (i: number): string => {
+    const e = `r${below(i)}.${pick(reads)}`;
+    return below(2) === 0 ? e : `(${e} ${pick(["+", "-", "*", "/", "%"])} ${below(2) === 0 ? below(4) : `r${below(i)}.${pick(reads)}`})`;
+  };
+  const from = (i: number): string => (i === 0 || below(3) === 0 ? `${below(12)}, nil` : `${sum(i)}, ${pick([`r${below(i)}`, `r${below(i)}.t`, "nil"])}`);
   const uses = names.flatMap((f, i) => [`r${i} = ${f}(${1 + below(4)}, ${from(i)})`, ...Array.from({ length: 1 + below(3) }, () => (below(3) === 0 ? `say(two(r${i}))` : `say(r${i}.${pick(reads)})`))]);
   return `${SAY}spin(n) => spin(n + 1)\nup(x) => if x > 5 then x else up(x + 2)\npos(x) =>\n  claim(x > 0 - 1000)\n  x\nnil = {a: 1, b: 2, t: {a: 3, b: 4, t: {a: 5, b: 6, t: {a: 7, b: 8, t: 0}}}}\ntwo(s) => s.a + s.t.a\n${names.map((f) => `${f}(n, x, s) =>\n${body()}`).join("\n")}\n${uses.join("\n")}`;
 }
@@ -197,6 +228,12 @@ for (const part of [0, 1]) test(`programs that build what they do not work out, 
           assert.deepEqual([r.did.lines, r.did.how.kind], [first.did.lines, "limit"], variant);
         }
         ends.limit = (ends.limit ?? 0) + 1;
+        continue;
+      }
+      // Where a program is refuted, compiled code may count other claims than the machine (CLAUDE.md, "Open"): only what it did is compared.
+      if (first.did.how.kind === "refuted") {
+        for (const variant of ["compiled", "late", "reference"] as const) assert.deepEqual((await ran(text, variant)).did, first.did, variant);
+        ends.refuted = (ends.refuted ?? 0) + 1;
         continue;
       }
       const r = await same(text, 4);

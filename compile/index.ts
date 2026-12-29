@@ -10,13 +10,13 @@
 // Compiled code counts its steps, and a budget ends it (`Fuel`). Not yet: it tells no observer of the
 // claims it decides. Called by the machine it counts them (`told`).
 
-import type { Kernel, Limits, Rest, Value } from "../next/kernel/interface.js";
+import { Refusal, type Kernel, type Limits, type PrimitiveContext, type Rest, type Value } from "../next/kernel/interface.js";
 import { Remaining, type Lent } from "../next/kernel/machine-enter.js";
 import { Bits, CellV, Fn, Expr, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
 import { Unsupported, type Func, type Kind, type Left } from "./ir.js";
-import { bytesText, callingOf, droppedByAll, lower } from "./lower.js";
+import { bytesText, callingOf, droppedByAll, lower, NAMES, PRIMITIVE_RESTS } from "./lower.js";
 import { MANY, runtime, type Mode } from "./runtime-js.js";
 
 export interface Answer {
@@ -317,20 +317,20 @@ const boundTo = (name: Sym, from: NameRef["scope"], rests?: Reads): V | undefine
   }
   return undefined;
 };
-/** So many entries are read, one in another, to find a value. Where a loop hands on what it does not need they stand in each other without end, and each call would go through them all. */
+/** So many entries are read and sums worked out to find a value. Where a loop hands on what it does not need they stand in each other without end, and each call would go through them all. */
 const READS = 8;
 /** In a structure of more entries than this, one is not looked for: that is to cost next to nothing. */
 const LOOKED_THROUGH = 16;
 /**
- * Through what stands for a value that is worked out, to the value; undefined where it is not. Nothing is
+ * Through what stands for a value that is worked out, to the value; undefined where it is not. Nothing else is
  * evaluated here. A type is written on a value as a name not yet looked up, so a name is, and so is an entry read in a
- * structure that is worked out. `rests` gets what it rests on.
+ * structure that is worked out. Arithmetic on what is worked out is done here. `rests` gets what it rests on.
  */
 const settled = (v: V, rests?: Reads, room = { reads: READS }): V | undefined => {
   for (;;) {
     if (v instanceof Lazy) {
       const x: V = v.value;
-      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests) : x instanceof Sym ? boundTo(x, v.scope, rests) : x instanceof Expr ? entryRead(x, v.scope, rests, room) : undefined;
+      const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests) : x instanceof Sym ? boundTo(x, v.scope, rests) : x instanceof Expr ? workedOutHere(x, v.scope, rests, room) : undefined;
       if (to === undefined) return undefined;
       if (rests !== undefined) for (const r of v.rests) rests.add(r);
       v = to;
@@ -344,15 +344,50 @@ const settled = (v: V, rests?: Reads, room = { reads: READS }): V | undefined =>
     } else return v;
   }
 };
+/** A value of an expression that is found at next to no cost: an entry read, or arithmetic. */
+function workedOutHere(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+  if (--room.reads < 0) return undefined;
+  if (x.fn instanceof KernelPrim) return x.fn.name === "get" ? entryRead(x, scope, rests, room) : undefined;
+  return x.fn instanceof Prim ? computed(x.fn, x.args, scope, rests, room) : undefined;
+}
+/** A part of such an expression, worked out; undefined where it is not. */
+function partOf(x: V, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+  const from = x instanceof Param ? scope.params?.get(x) : x instanceof Expr ? workedOutHere(x, scope, rests, room) : x instanceof Lazy || x instanceof NameRef || x instanceof Bits ? x : undefined;
+  return from === undefined ? undefined : settled(from, rests, room);
+}
+/** The primitives that take next to no time, and refuse no 64 bits but a divisor of zero. */
+const ARITHMETIC = /^(int\.(add|sub|mul|div|mod|neg|lt|gt|le|ge)|float\.(add|sub|mul|div|neg|lt|gt|le|ge|eq))$/;
+/** What they are given of the kernel. */
+const ON_BITS = {
+  kind: () => "bits",
+  bitsOf: (v: unknown) => v,
+  bits: (bytes: Uint8Array, bitLength = bytes.length * 8) => new Bits(bytes, bitLength),
+} as unknown as PrimitiveContext;
+/** What a primitive gives for arguments that are worked out, by its own code. Where it refuses them the machine is to say so. */
+function computed({ declaration: d }: Prim, args: readonly V[], scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
+  if (d.purity !== "pure" || d.arity !== args.length || !ARITHMETIC.test(NAMES.get(d.hash) ?? "")) return undefined;
+  const given: V[] = [];
+  for (const a of args) {
+    const v = partOf(a, scope, rests, room);
+    if (!(v instanceof Bits) || v.bitLength !== 64 || (v.fields !== undefined && ![...v.fields.keys()].every(droppedByAll))) return undefined;
+    given.push(v);
+  }
+  rests?.add(PRIMITIVE_RESTS.get(d.hash) as Rest);
+  try {
+    return d.run(given as unknown as Value[], ON_BITS) as unknown as V;
+  } catch (e) {
+    if (e instanceof Refusal) return undefined;
+    throw e;
+  }
+}
 /**
  * What `r.x`, `r[0]` or `r.x.y` reads, as the structure holds it, where the structure is worked out and that is plain to see. Left out, and so for the
  * machine to work out: a structure that carries a field some rule may hand on, one with a key that is private or not worked out, and an entry that is not there.
  */
 function entryRead(x: Expr, scope: ScopeV, rests: Reads | undefined, room: { reads: number }): V | undefined {
-  if (--room.reads < 0 || !(x.fn instanceof KernelPrim && x.fn.name === "get") || x.args.length !== 2) return undefined;
+  if (x.args.length !== 2) return undefined;
   const [of, key] = x.args;
-  const from = of instanceof Param ? scope.params?.get(of) : of instanceof Expr ? entryRead(of, scope, rests, room) : of instanceof Lazy || of instanceof NameRef ? of : undefined;
-  const s = from === undefined ? undefined : settled(from, rests, room);
+  const s = partOf(of, scope, rests, room);
   if (!(s instanceof Struct) || (s.fields !== undefined && ![...s.fields.keys()].every(droppedByAll))) return undefined;
   const { items, length } = s.shared ?? { items: s.entries, length: s.entries.length };
   if (length > LOOKED_THROUGH) return undefined;

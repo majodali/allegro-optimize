@@ -206,6 +206,10 @@ An entry read in a structure that is worked out counts as at hand (`entryRead` i
 Of 14 faults, 7 are caught, one of them by a test changed for it. Two of the others cost time only, on programs not found. Five take away safeguards no program was found to need: a field a rule may hand on, a key that is
 private, an entry that is no value, a primitive other than `get`, and what a bare name rests on, whose case was then removed. 800 random programs that hand entries on agreed.
 
+Arithmetic on what is worked out counts as at hand too (`computed`), by the primitive's own code, and 64 bits handed over are read as a float where a float is added (`floatIn` in `runtime-js.ts`). Of 16 faults,
+9 are caught, and a test was added for a call with the wrong number of arguments, a tenth. Of the other six, one was no fault and is now how it works, one was in code since removed, and four repeat another check or save time only. 800 random programs that
+hand sums on agreed on lines and ends. Claims agreed but for one program that is refuted, where the version before counted the same; since then the claims of refuted programs are not compared there.
+
 ## Measured
 
 `npm run bench`, 2026-12-20, Node 22, with nothing beside it: the second of two runs, which agree

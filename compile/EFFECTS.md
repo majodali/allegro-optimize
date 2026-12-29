@@ -122,7 +122,8 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 - **The loop split by hand gained less than it could.** Its sum is handed over as `r.acc`. That did not count as worked out, so 1,000 additions piled up as values put off, and
   the machine worked them out at the line. Since 2026-12-29 an entry read in a structure that is worked out is at hand (`entryRead` in `index.ts`): 0.50 before and 0.04 with it,
   in one run of each, and 0.49 and 0.06 where the entries are read by place.
-- **What is worked out from such an entry still piles up:** where `r.acc + 1` is handed on it is 0.51, as before.
+- **So is arithmetic on what is worked out** (`computed` in `index.ts`), done by the primitive's own code: where `r.acc + 1`, `(r.acc * 7 + r.i) % 1000003` or, for floats, `float.mul(r.acc, 0.5)`
+  is handed on, the loop took 0.40 to 0.51, and takes 0.06. What a primitive refuses, as a division by zero, stays the machine's to tell. What a function gives, or a conditional, is still not at hand.
 - `npm run bench` and the loops that write are as before, within what two runs differ.
 
 ## Not chosen for now

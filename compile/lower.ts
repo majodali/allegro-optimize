@@ -11,7 +11,7 @@ import { infer } from "./infer.js";
 import { Binding, Func, partsOf, PRIMITIVES, Unsupported, type Left, type Node } from "./ir.js";
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
-const NAMES = new Map(shipped.map((p) => [p.hash, p.name] as const));
+export const NAMES: ReadonlyMap<string, string> = new Map(shipped.map((p) => [p.hash, p.name] as const));
 /** A function larger than this is not compiled. */
 const LARGEST = 20_000;
 /** Nor one that stands for more parts than this, written out or as values it holds. */
@@ -50,7 +50,7 @@ type Env =
 const placeOf = (env: Env | undefined): object | undefined => (env !== undefined && "scope" in env && env.outer === undefined ? env.scope : env);
 
 /** What rests on a primitive: one record for each. */
-const PRIMITIVE_RESTS = new Map<string, Rest>(shipped.map((p) => [p.hash, { kind: "primitive", hash: p.hash, name: p.name }] as const));
+export const PRIMITIVE_RESTS: ReadonlyMap<string, Rest> = new Map<string, Rest>(shipped.map((p) => [p.hash, { kind: "primitive", hash: p.hash, name: p.name }] as const));
 
 /**
  * What stands for a value, seen through. A value put off is left as it is where it must be read in its own scope.

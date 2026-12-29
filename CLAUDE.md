@@ -42,7 +42,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 142 of 142 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 143 of 143 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
 calls they may be up to 40% slower.
@@ -62,11 +62,9 @@ What compiled code has put off, and nothing has read, goes back put off, for the
 **Proposed next, not yet agreed:**
 
 1. A function made in compiled code given back in an answer. It goes to the machine now.
-2. An argument worked out from what is at hand (`r.acc + 1`) does not count as at hand itself, so a sum made of it piles up as values put off, which the machine then works out.
-   One that only reads an entry (`r.acc`) does (`compile/EFFECTS.md`, "Values still put off").
-3. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads one around it. In a long fold its calls still pile
+2. Work done early (`now`, `compile/README.md`, "Functions handed over") for a function that is made in compiled code and reads one around it. In a long fold its calls still pile
    up, until the machine takes over.
-4. Later: deep recursion, and the Wasm decision (step 5 of the plan).
+3. Later: deep recursion, and the Wasm decision (step 5 of the plan).
 
 **Open:**
 
@@ -75,7 +73,7 @@ What compiled code has put off, and nothing has read, goes back put off, for the
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.
 - Where a program is refuted, compiled code may count another claim as the one the refutation reached, or miss one.
-  Lines and reasons are the same. Seen in 3 of 1,544 random programs.
+  Lines and reasons are the same. Seen in 3 of 1,544 random programs, and in one of about 480 that build what they do not work out: a claim counted 4 times, and 3 on the machine.
 - `specialize` may lose a refutation (`survey/refusal.ts`). It is Allegro's B-232, being worked on there.
 - A long text that is joined and not read costs more steps compiled than on the machine (`compile/MACHINE.md`, "Work on bits").
 
