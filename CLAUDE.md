@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 212 of 212 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 226 of 226 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -57,19 +57,23 @@ written (`compile/instances.ts`). Compiling is paid for by calls, and a call ope
 paid for (`compile/MACHINE.md`, "When to compile and enter").
 
 Compiled code performs effects that answer at once (`output.write`) itself, wherever they stand (2026-12-29, `compile/EFFECTS.md`, "Performing effects in compiled code"). The machine keeps each with its answer, so that a run that comes to
-nothing performs none again, and compares them. A loop that writes at each turn takes about a fifth of the machine's time or less. For effects that may wait, a function is compiled up to it, and gives back what is left of its body.
+nothing performs none again, and compares them. A loop that writes at each turn takes about a fifth of the machine's time or less.
+
+In programs that wait (`timer`, `http`) compiled code does what stands around each wait (2026-12-29, `compile/EFFECTS.md`, "Values that wait"). Only the machine waits: compiled code stops before one, or names the value it waits for and is asked again. Work of some size between waits takes about a
+fifth of the machine's time. **Loops that do next to nothing at each turn take 1.5 to 3 times the machine's time**, and most of them took about as long as it before.
 
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
 **Proposed next, not yet agreed:**
 
-Compiled code that waits for effects answered later (`timer`, `http`), by way of continuations, and the other things that still go to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
+The small loops that wait and now lose (a long chain of values put off, with waits in it), and the other things that still go to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
 
 **Open:**
 
 - A loop still piles up where its first state takes more than about 130,000 steps, or decides a claim (`compile/README.md`, "Functions handed over"). An entry of its state that is never needed and refuses or does not end piles up too: about 0.4 of the machine's time.
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
+- After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).
 - What performs and is put in a structure, or handed to a function that is a value, sends the call back to the machine (`compile/EFFECTS.md`, "What still goes to the machine").
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter

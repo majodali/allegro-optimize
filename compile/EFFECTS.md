@@ -175,8 +175,8 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 
 ## Performing effects in compiled code
 
-**Status, 2026-12-29: built**, for effects that answer at once, wherever they stand. What follows above is still how it goes for
-the others (`timer`, `http`), and where compiled code cannot perform. The user's aim (2026-12-29): most programs run entirely compiled, as on
+**Status, 2026-12-29: built**, for effects that answer at once, wherever they stand. For the others (`timer`, `http`) see "Values that wait". What stands above is still how it goes
+where compiled code cannot perform. The user's aim (2026-12-29): most programs run entirely compiled, as on
 other platforms, so an obstacle is worked around, with a new feature where it takes one.
 
 ### How nothing is done twice, or lost
@@ -228,10 +228,11 @@ An effect takes about 10 microseconds in a long loop. In the fourth row about 40
 
 None of these is built or tried.
 
-- **An effect that is answered later.** Code for deep recursion is made of generators, which can wait at any place: it could wait at a cell too, and the machine would go on with it once the cell
-  is filled. That is a continuation. Order against other tasks must then be looked at, as others run while it waits.
+- **The wait itself**, always (see "Values that wait"). What is around it is compiled.
+- **A long chain of values put off, with waits in it.** The machine holds each link apart while it waits. Compiled code could tell it only of the links that wait themselves; for that, what a link is made of
+  would have to be compiled for parameters that wait too, as the call it came from is.
 - **A value that performs, put in a structure or handed to a function that is a value.** Its reader would have to be compiled as one whose parameters or entries may perform.
-- **An argument the machine has put off that may perform** is not worked out for compiled code: the machine evaluates that call, and what it calls is compiled. It could be performed there, kept as others are.
+- **An argument the machine has put off that may perform**, where the machine has something else to do meanwhile: then it evaluates the call. Else it works the argument out and asks again.
 - **An effect given a structure or a function.** The entries have to be worked out in full first.
 - **A claim's outcome as a value, `attempt`, and a run that is observed or sliced**, as before.
 
@@ -240,6 +241,67 @@ None of these is built or tried.
 `performs.test.ts`, and `effects.test.ts` with its programs made at random, each run both ways. About 1,200 such programs agreed with the machine in lines, their order, claims and how they end.
 Of 22 faults planted, 19 are caught, seven of them by tests added for it, and one of those tests found a loop that fell back to the machine for no reason. Of the other three, two take away safeguards (the look for room on the stack, and the end at 65,536 effects), and
 one leaves out a part of the comparison that only a second kind of effect could show.
+
+## Values that wait
+
+**Status, 2026-12-29: built.** A program that waits, for `timer` or `http`, has compiled code do what stands around each wait. The machine stays the only one that waits, starts what waits, and decides what goes on when an
+answer comes.
+
+### Why no continuation
+
+The first thought was code made of generators, that waits in its midst and goes on. Then there would be two that order what is performed. So compiled code never holds a wait. It does one of these:
+
+1. **It stops before it.** Where the rest of a body may be left to the machine there is a place to stop (`stop` in `ir.ts`): before each line, condition or value that may perform or wait. A run that comes to a wait is run again up to the
+   last such place, or up to where what waits was put off. The effects it meets again are taken from those kept. There the machine gets what is left, and calls compiled code again.
+2. **It names the one value it waits for,** and is asked again once that is there. Only where the machine would do nothing else for this call meanwhile, and nothing was performed or claimed in it. `around` (`infer.ts`) tells, for each argument, whether something
+   else stands beside it that could be started, refuse or not end. The code counts those while it runs (`HOLD`).
+3. **It hands it on, put off,** where nothing needs it yet.
+
+Two things more were needed:
+
+- **What is not compiled stands in the way of nothing else** (`late` in `ir.ts`). In a function that may perform or wait it is a place where only the machine goes on; the rest is compiled.
+- **A function is compiled for which of its parameters wait** (`waiting` in `lower.ts`), once it was given one that does. At most 16 ways.
+
+### What it brings
+
+Milliseconds for whole programs of 1,000 turns (10,000 in the seventh row, 2,000 in the eighth, 500 in the second), waits taking no time. Medians of three rounds, "before" and "now" in turns, on one cloud computer.
+
+| Program | Machine | Before | Now |
+|---|---|---|---|
+| a request, then work on its answer | 1,254 | 1,225 | 283 |
+| a wait, then 100 steps in a function | 1,312 | 1,370 | 280 |
+| a function waits, and another works 20 steps | 1,127 | 1,495 | 205 |
+| 500 waits open at once | 146 | 156 | 63 |
+| a wait and nothing else | 67 | 82 | 72 |
+| **a wait, then a line** | 173 | 186 | **263** |
+| **1 turn in 100 waits, the value is needed at the end** | 577 | 612 | **1,133** |
+| **the same, with a line at each turn** | 154 | 179 | **333** |
+| **each turn waits, and does a few steps in its body** | 168 | 563 | **444** |
+
+**The last four lose.** Such a loop does next to nothing at each turn, and compiled code only comes on top of what the machine does for each wait: about 0.1 to 0.3 ms. In the seventh and eighth row what is added up is needed only at the end, so that the machine
+has all waits open at once and holds each turn apart. There "before" was the machine alone.
+
+The machine column is lower than before in some rows, as the launcher no longer goes through all that waits at each answer (`proposals/README.md`, 5).
+
+### What guards against a line lost or written twice
+
+- What guards effects that answer at once does so here (above): each is kept with its answer, met again and compared.
+- A value is waited for on behalf of a call only where nothing was performed in it. Taking that away writes lines at another time, and a test catches it.
+- **Only the machine asks for a wait or a request.** A value that was begun goes on from where it waits, and is never asked for from its start: once it was, and a request was made twice. Random programs found that, before it was
+  pushed, and tests hold it.
+
+### The order after an answer
+
+Where one answer lets two parts go on that have nothing to do with one another, compiled code may go on with the other first. In about 1 of 200 random programs the next waits or requests of such parts are then asked for in another order than on the machine: two requests that do not
+depend on each other may reach a server the other way round. Each is still asked for once. On the machine that order rests on how many steps lie between each part and the answer, and so on nothing a program says. Lines came in the order of the machine or of the reference kernel, in all programs, and the tests take no other. The two kernels differ so in about 2% of such programs without any compiled code (`proposals/README.md`, 6).
+
+### What is checked
+
+`waits.test.ts`: programs that wait in each place, with lines, requests, ends and claims compared with the machine, and with the reference kernel. More than 7,000 programs made at random while it was built, 2,000 of them on the code as it is now, which write, wait, ask and call one another, each run on the machine and in five ways of
+compiled code (as it is, taken over late, as code for deep recursion, checked, and given up after every third effect).
+
+Of 30 faults planted, 14 are caught, four of them by tests added for it. Of the other 16, seven only cost time or lead to a run that the machine takes over. The rest take away safeguards for which no program was found, among them that a claim decided in a run keeps it from waiting, and that
+a value which is the call's own is waited for as that (`passed`).
 
 ## Steps
 

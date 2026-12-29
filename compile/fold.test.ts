@@ -12,7 +12,7 @@ const T = 6000;
 test("a function handed over is compiled once, though calls of it stand in each other when it is first called", async () => {
   for (const n of [20, 300]) {
     const r = await same(program(`${DEFS}fr(f, n, z) => if n == 0 then z else f(n, fr(f, n - 1, z))\nsay(fr((a, b) => (a + b) % 1009, ${n}, 0))`), 3);
-    assert.deepEqual(Object.keys(r.left), ["an argument it needs may perform an effect or wait"]);
+    assert.deepEqual(Object.keys(r.left), []);
   }
 });
 
@@ -43,7 +43,7 @@ test("a function is made early only of what is at hand and of the kind it is rea
   ] as [string, string, string?][]) {
     const r = await same(program(DEFS + text), 6);
     assert.equal(r.end.kind, end, what);
-    if (what.startsWith("given back")) assert.deepEqual(Object.keys(r.left), ["an argument it needs may perform an effect or wait"], what);
+    if (what.startsWith("given back")) assert.deepEqual(Object.keys(r.left), [], what);
   }
 });
 
@@ -110,7 +110,7 @@ test("what is worked out early is what the call gives, or nothing", async () => 
   ] as [string, string, string?][]) {
     const r = await same(program(DEFS + text), 3);
     assert.equal(r.end.kind, end, what);
-    if (end === "completed") assert.deepEqual(Object.keys(r.left), ["an argument it needs may perform an effect or wait"], what);
+    if (end === "completed") assert.deepEqual(Object.keys(r.left), [], what);
   }
 });
 

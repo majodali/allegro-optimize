@@ -71,6 +71,25 @@ export function makeObserver(m: MachineState) {
     }
   };
 
+  /** True where a task waits for this unfilled cell now. */
+  const isWaited = (c: CellV): boolean => (waitersOf.get(c) ?? []).some(tk.live) || (interestOf.get(c) ?? []).some(tk.live);
+  /** True where one that a task waits for now passes. It looks no further than that one. */
+  const someWaited = (passes: (c: Cell) => boolean): boolean => {
+    let over = 0;
+    try {
+      for (let i = 0; i < waitedCells.length; i++) {
+        const c = waitedCells[i].deref();
+        if (c === undefined || c.filled) {
+          // Those before all others leave the list.
+          if (c !== undefined) waitedFor.delete(c);
+          if (over === i) over++;
+        } else if (isWaited(c) && passes(out(c) as Cell)) return true;
+      }
+      return false;
+    } finally {
+      if (over > 0) waitedCells.splice(0, over);
+    }
+  };
   /** The unfilled cells a task waits for now. A cell nothing can reach any more, or filled, leaves the list. */
   const waitedNow = (): CellV[] => {
     const found: CellV[] = [];
@@ -79,9 +98,9 @@ export function makeObserver(m: MachineState) {
       if (c === undefined || c.filled) {
         if (c !== undefined) waitedFor.delete(c);
         waitedCells.splice(i, 1);
-      } else if ((waitersOf.get(c) ?? []).some(tk.live) || (interestOf.get(c) ?? []).some(tk.live)) found.unshift(c);
+      } else if (isWaited(c)) found.push(c);
     }
-    return found;
+    return found.reverse();
   };
 
   /**
@@ -251,6 +270,11 @@ export function makeObserver(m: MachineState) {
     },
     waiting: () => {
       return waitedNow().map((c) => out(c) as Cell);
+    },
+    waitsFor: (which) => {
+      if (typeof which === "function") return someWaited(which as (c: Cell) => boolean);
+      const c = into(which, "the cell");
+      return c instanceof CellV && !c.filled && isWaited(c);
     },
     kept: () => {
       const waited = new Set(waitedNow());

@@ -69,7 +69,7 @@ test("a sum that nothing needs and that is too large for a number is worked out 
 
 test("a division by zero that nothing needs leaves the call to compiled code", async () => {
   const r = await same(loop("{n: s.n + 1, k: 7 / s.z, z: s.z}", "{n: 1, k: 1, z: 0}", "say(r.n)", 300), 3);
-  assert.deepEqual([r.end.kind, Object.keys(r.left)], ["completed", ["an argument it needs may perform an effect or wait"]]);
+  assert.deepEqual([r.end.kind, Object.keys(r.left)], ["completed", []]);
   assert.ok(r.share < 0.5, String(r.share));
 });
 

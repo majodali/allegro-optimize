@@ -13,8 +13,10 @@ git apply <this repository>/proposals/look-ahead.patch
 | 2 | Each claim hashes its whole module again | speed | `module-digest.patch` | about 20 lines and two tests |
 | 3 | SHA-256 in 32-bit integers | speed | `hash.patch` | one file and a test |
 | 4 | Compiled code as a third kernel variant | a design to rule on | this repository | large |
+| 5 | The launcher goes through everything that waits, for each answer | speed | no patch yet: `waitsFor` in this repository | about 60 lines |
+| 6 | In what order independent parts go on after an answer is written nowhere | a question | | |
 
-1 to 3 are independent of the compiler. The order proposed is 1, 2, 3; 4 needs a plan of its own.
+1 to 3 and 5 are independent of the compiler. The order proposed is 1, 2, 3, 5; 4 needs a plan of its own.
 
 **Checked, with all three patches in:** Allegro's own suite gives 1,530 passed, its 10 `TODO` tests failing as expected, and one failure that is not the patches':
 `next/tools/measure.test.ts` needs the package `ts-compiler`, which was not installed here, and fails so without them too. The records made with patch 1 are the same, byte for byte.
@@ -131,7 +133,7 @@ the whole corpus, on the `m4` programs, and on random programs.
 
 - **What it brings:** whole programs run about 20 to 200 times faster where compiled code answers the outermost calls, and 3 to 35 where recursion is deep (`compile/README.md`, "Measured").
 - **What it costs:** a program whose calls are all small may be up to 40% slower. The compiler is about 3,760 lines (`compile/`, without tests). In the kernel it needs `machine-enter.ts` and about 270 lines of hooks (`UPSTREAM.md`).
-- **What it does not do:** effects stay the machine's, and a loop that writes at each turn gains nothing.
+- **Effects:** those that answer at once are performed in compiled code. Those that wait stay the machine's, and compiled code goes on from them (`compile/EFFECTS.md`).
 
 To be ruled on before any of it is carried over:
 
@@ -139,3 +141,33 @@ To be ruled on before any of it is carried over:
 2. **Claims of a refuted program.** They may be counted otherwise than on the machine, in about 1 of 500 random programs. Lines and reasons are the same.
 3. **What a claim rests on.** Compiled code names what a claim may rest on, and so perhaps more.
 4. **Whether the hooks are wanted without the compiler.** They let anything answer a call, and `createMachine` never uses them.
+
+## 5. The launcher goes through everything that waits, for each answer
+
+To see whether to go on waiting, `launcher.ts` asks the kernel for all cells that anything waits for (`kernel.waiting()`), and makes a list of all their promises, each time an answer comes. With `n` operations open
+that is `n` times `n`. So it is on the machine, with no compiled code at all.
+
+```
+capability output
+capability timer
+go(i) => if i == 0 then 0 else (timer.wait(i) % 1009) + go(i - 1)
+output.write(int.text(go(2000)))
+```
+
+| | Before | After |
+|---|---|---|
+| 2,000 operations open at once | 2,339 ms | 136 ms |
+| waits one after another, each added to what is not needed yet | 2,221 ms | 73 ms |
+
+The machine alone, timed here at the pin `0961dd86`, on one cloud computer.
+
+**What was done here:** `waitsFor(cell or test)` in `interface.ts` and `machine-observer.ts` says whether anything waits for such a cell, and stops at the first. The launcher is told by an answer that it came, instead of
+making a list of promises for all. 200 random programs that wait gave the same lines, requests and ends as before.
+
+## 6. In what order independent parts go on after an answer
+
+Where one answer lets two parts go on that have nothing to do with one another, the machine and the former reference kernel (`oracle/kernel.ts` here) may take them up in another order. Then they ask for the next waits, or write lines, in
+another order. In about 2% of random programs that wait they did. They may also find a refutation sooner or later than each other, and so one writes a line that the other does not.
+
+Nothing in the corpus shows which is meant. If the order is to be a promise, it needs a rule and a program that holds it; if not, a word that programs must not rest on it. Compiled code here gives the machine's order in all but about 1 of 200
+such programs.

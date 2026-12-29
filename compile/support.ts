@@ -10,6 +10,9 @@ import type { ClaimResult } from "../next/launch/launcher.js";
 import { shipped } from "../next/prims/index.js";
 import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
+import { timer } from "../next/launch/timer.js";
+import { http, type Transport } from "../next/launch/http.js";
+import { nextTurn, virtualClock, type Clock } from "../next/launch/clock.js";
 import type { CapabilityImplementation } from "../next/launch/launcher.js";
 import { createChecking, createCompiling, enteredBy } from "./enter.js";
 import { compile, deepened, startDeep, startStumbling, type Compiled } from "./index.js";
@@ -227,17 +230,32 @@ export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? 
 
 /** The output, not said to answer at once: compiled code then leaves its effects to the machine, as it does those that may take time. */
 export const left: CapabilityImplementation = { ...output, create: (host) => output.create(host).map((p) => ({ ...p, atOnce: undefined }) as typeof p) };
+/** Timers and requests that take no real time. What is asked of them is noted, in its order: none may be asked twice, or another way round. A request to a place is answered with a text that names it. */
+function answering() {
+  const asked: string[] = [];
+  const { clock } = virtualClock();
+  const noted: Clock = (ms, callback) => {
+    asked.push(`wait ${ms}`);
+    clock(ms, callback);
+  };
+  const transport: Transport = (request) => {
+    asked.push(`${request.method} ${request.url}`);
+    return new Promise((resolve) => nextTurn(() => resolve({ status: 200 + (request.url.length % 7), headers: [], body: new TextEncoder().encode(`at ${request.url}`) })));
+  };
+  return { asked, capabilities: [timer(noted), http(transport)] };
+}
 /** `leaves`: the machine performs all effects. */
 export async function ran(text: string, variant: Variant, budget?: number, leaves = false) {
   let k: Kernel | undefined;
+  const { asked, capabilities } = answering();
   const { lines, end, ...rest } = await launch({
     createKernel: () => (k = kernelOf(variant)),
     program: emitTimed(text).program,
-    configuration: { ceiling: ["output"], ...(budget === undefined ? {} : { steps: budget }) },
-    target: { capabilities: [leaves ? left : output], primitives: shipped },
+    configuration: { ceiling: ["output", "timer", "http"], ...(budget === undefined ? {} : { steps: budget }) },
+    target: { capabilities: [leaves ? left : output, ...capabilities], primitives: shipped },
   });
   const { steps, ...how } = end as typeof end & { steps?: number };
-  return { did: { lines, how }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), claims: rest.result!.claims };
+  return { did: { lines, how, asked }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), claims: rest.result!.claims };
 }
 /** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. `spare`: how many steps more it may take, for an argument asked for before the machine reads it. */
 export async function same(text: string, spare = 0, leaves = false) {
@@ -257,7 +275,7 @@ export async function same(text: string, spare = 0, leaves = false) {
     assert.deepEqual(it.did, alone.did, variant);
     assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], variant);
   }
-  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps, deepened: calling.deepened };
+  return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, asked: alone.did.asked, share: calling.steps / alone.steps, deepened: calling.deepened };
 }
 /** The same, both where compiled code performs the effects and where it leaves them to the machine: what is given is of the last. */
 export async function sameBoth(text: string, spare = 0) {

@@ -28,7 +28,7 @@ test("the speed programs are answered by compiled code, and no work is done twic
   assert.ok(parser.share < 0.25);
   const halving = await same(withSizes(typed, { squares: 1, letters: 1, halving: 1024 }));
   assert.ok(halving.share < 0.35);
-  assert.deepEqual(Object.keys(halving.left), ["an argument it needs may perform an effect or wait"]);
+  assert.deepEqual(Object.keys(halving.left), []);
   // Too deep for the host's stack: what was done until then is done again as code for deep recursion.
   const squares = await same(withSizes(typed, { squares: 2048, letters: 1, halving: 1 }));
   assert.ok(squares.left["the host's stack ran out"] === undefined && squares.share < 0.5, `${squares.share}`);
@@ -43,9 +43,9 @@ const NOT_TAKEN = "it refuses, or was given what compiled code does not take";
 
 test("what nothing reads is not worked out", async () => {
   const entry = await same(program("spin(n) => spin(n + 1)\nbox(n) => {a: n, b: spin(n)}\noutput.write(int.text(box(1).a))"));
-  assert.deepEqual([entry.lines, entry.left["its answer has an entry put off"], entry.answered], [["1"], undefined, 1]);
+  assert.deepEqual([entry.lines, entry.left["its answer has an entry put off"], entry.answered], [["1"], undefined, 2]);
   const argument = await same(program("spin(n) => spin(n + 1)\nfirst(a, b) => a + 1\noutput.write(int.text(first(1, spin(1))))"));
-  assert.deepEqual([argument.lines, argument.answered], [["2"], 1]);
+  assert.deepEqual([argument.lines, argument.answered], [["2"], 2]);
   const refuted = await same(program("box(n) => {a: n, b: n / 0}\nfirst(a, b) => a\noutput.write(int.text(first(box(7).a, 1 / 0)))"));
   assert.deepEqual(refuted.lines, ["7"]);
   const stream = await same(program("from(n) => {head: n, tail: from(n + 1)}\nat(s, i) => if i == 0 then s.head else at(s.tail, i - 1)\noutput.write(int.text(at(from(1), 30)))"));
@@ -123,7 +123,7 @@ test("a claim rests on the capability a value came from, handed over or read by 
 test("a call that rests on a sample leaves the calls after it to compiled code, but for the next", async () => {
   const calls = [9, 2, 3, 4].map((n) => `claim(f(${n}, {v: x}) > 0)`).join("\n");
   const s = await sameBoth(program(`x = if sample(n => n == n, [0, 1]) then 7 else 8\nf(n, a) => if n > 5 then n + a.v else n\n${SAY}say(x)\n${calls}`));
-  assert.deepEqual([s.left["it may rest on an assumption, a sample or a limit"], s.answered], [1, 4]);
+  assert.deepEqual([s.left["it may rest on an assumption, a sample or a limit"], s.answered], [2, 5]);
 });
 
 test("a program that does not end is ended by its budget", async () => {
@@ -214,8 +214,8 @@ test("work that comes to nothing is not charged, and is no more than the budget"
   const free = await ran(text, "compiled");
   assert.ok((await ran(text, "machine")).steps > free.steps);
   assert.equal(free.entered!.left["no steps are left to it"], undefined);
-  // With what it took as its budget it still ends, and compiled code is asked no more once as much was for nothing.
-  const [tight, alone] = [await ran(text, "compiled", free.steps), await ran(text, "machine")];
+  // With what it took as its budget, and a step for its last try, it still ends, and compiled code is asked no more once as much was for nothing.
+  const [tight, alone] = [await ran(text, "compiled", free.steps + 1), await ran(text, "machine")];
   assert.deepEqual(tight.did, alone.did);
   // Each is started again for an entry that is not worked out yet: all it did before is done again.
   const again = program(`${SAY}sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nlast(s, i, x) => if i == 0 then s.head + x else last(s.tail, i - 1, x + sum(1, 50, 0))\n${MACHINES}say(last(from(1), 60, 0))`);
@@ -325,7 +325,7 @@ test("when a function is compiled, tried, and left alone for a while", async () 
   const long = await kernel(`${large("f", 50)}say(f(400, 0))`);
   const atOnce = await kernel(`${large("f", 50)}say(f(400, 0))`, 0);
   assert.ok(long.answered >= 1 && long.asked > 1_000 && long.asked < 15_000, JSON.stringify(long));
-  assert.deepEqual([long.lines, atOnce.answered], [atOnce.lines, 1]);
+  assert.deepEqual([long.lines, atOnce.answered], [atOnce.lines, 3]);
   // What one costs is not there for the next. Either alone is compiled at its first call.
   const two = await kernel(`${large("f", 20)}${large("g", 20)}say(f(1, 0))\nsay(g(1, 0))`);
   assert.deepEqual([(await kernel(`${large("g", 20)}say(g(1, 0))`)).answered, two.compiled, two.answered], [1, 1, 1]);
@@ -343,7 +343,6 @@ test("when a function is compiled, tried, and left alone for a while", async () 
 test("effects keep the order the machine gives them", async () => {
   const order = await same(program("say(t) =>\n  output.write(t)\n  t\nboth(a, b) => b ++ a\nlate(a, b) => if bits.length(b) > 0 then a ++ b else a\noutput.write(both(say(\"one\"), say(\"two\")))\noutput.write(late(say(\"three\"), say(\"four\")))"));
   assert.equal(order.lines.length, 6);
-  assert.ok(order.left["an argument it needs may perform an effect or wait"] >= 2);
 });
 
 test("the machine performs nothing out of its order, whatever it is asked to work out", async () => {
@@ -526,19 +525,18 @@ test("the functions made with a primitive are compiled as one, whichever it is",
   assert.ok(called.answered >= 4 && called.compiled < 12, `${called.compiled}`);
 });
 
-test("a primitive handed over is called in compiled code, and an effect or an order of effects is not", async () => {
+test("a primitive handed over is called in compiled code, and an effect too, or it is left to the machine", async () => {
   const fold = await sameBoth(program(`fold(f, i, acc) => if i == 0 then acc else fold(f, i - 1, f(acc, i))\n${SAY}say(fold(int.add, 100, 0))\nsay(fold(int.mul, 15, 1))\nsay(fold(int.sub, 9, 100))`));
   assert.deepEqual(fold.lines, ["5050", "1307674368000", "55"]);
   assert.ok(fold.answered >= 3 && fold.share < 0.5, `${fold.answered} ${fold.share}`);
-  // One that performs an effect may be handed over where nothing needs it. Where it is needed the call is the machine's.
+  // One that performs an effect may be handed over. Where compiled code does not perform it, the machine does what is left of the call.
   const held = await sameBoth(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
   assert.deepEqual(held.lines, ["3", "called"]);
   assert.ok(held.answered >= 1);
-  // `output.write` is an entry that is worked out, so it is seen for what it is.
-  assert.deepEqual([Object.keys(held.left), held.not], [["an argument it needs may perform an effect or wait", "what it was handed is not compiled: it performs an effect: output.write"], { "it may perform an effect or wait from the start": 1 }]);
+  assert.deepEqual([Object.keys(held.left), held.not], [[], {}]);
   // Where compiled code performs it, neither call is the machine's.
   const itself = await same(program(`pick(c, f, x) => if c then x else f(x)\n${SAY}say(pick(true, output.write, 3))\npick(false, output.write, "called")`));
-  assert.ok(itself.answered > held.answered && Object.keys(itself.not).length === 0, JSON.stringify(itself.left));
+  assert.ok(itself.answered >= held.answered && Object.keys(itself.not).length === 0, JSON.stringify(itself.left));
 });
 
 test("what a function handed over gives does not pile up in a long loop where it takes little work", async () => {
@@ -567,9 +565,9 @@ test("a call that needs very many arguments worked out goes to the machine", asy
   assert.deepEqual([s.lines, s.left["it starts again too often"] >= 1, s.needed < 300], [["501"], true, true]);
 });
 
-test("an effect that an argument reaches is seen before the argument is worked out", async () => {
+test("an argument that performs an effect is worked out once, by the machine", async () => {
   const s = await same(program("say(t) =>\n  output.write(t)\n  t\ninner(b) => b ++ b\nouter(a) => inner(a ++ \"!\")\noutput.write(outer(say(\"one\")))"));
-  assert.deepEqual([s.lines, s.needed], [["one", "one!one!"], 0]);
+  assert.deepEqual([s.lines, s.needed], [["one", "one!one!"], 1]);
 });
 
 test("a cell filled later is waited for, and read once it is filled", () => {

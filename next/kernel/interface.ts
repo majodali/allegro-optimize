@@ -749,6 +749,11 @@ export interface Kernel {
    * whoever built it; the host need not.
    */
   waiting(): readonly Cell[];
+  /**
+   * True where `waiting` would give this cell, or one that passes. A launcher asks this for each answer: many cells may wait, and
+   * going through them all each time costs as many times many. Without it, `waiting` is asked.
+   */
+  waitsFor?(which: Cell | ((cell: Cell) => boolean)): boolean;
 
   /**
    * The unfilled cells that are kept: no task waits for them now, and a

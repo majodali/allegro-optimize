@@ -830,12 +830,15 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
   const { configuration, target } = request;
   const lines: string[] = [];
   const linesBeforePhase: number[] = [];
-  const answers = new Map<Cell, Promise<void>>();
+  const answers = new Set<Cell>();
   const arrived = new Map<Cell, Plain>();
   let capabilityFault: string | null = null;
   // Under a test phase each evaluation's answers are its own: an answer asked in an
   // evaluation that is over is not filled, and a fault of it is not counted (`forget`).
   let generation = 0;
+  /** The cells whose answer came, or failed, since the launcher last waited for one, and what tells it so. */
+  const came = new Set<Cell>();
+  let onAnswer: (() => void) | undefined;
   const host: CapabilityHost = {
     line(text) {
       lines.push(text);
@@ -843,10 +846,23 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
     },
     later(cell, answer) {
       const asked = generation;
-      answers.set(cell, answer.then(
-        (plain) => { if (asked === generation) arrived.set(cell, plain); },
-        (e) => { if (asked === generation) capabilityFault ??= `a capability's answer failed: ${e instanceof Error ? e.message : String(e)}`; },
-      ));
+      const tell = (): void => {
+        came.add(cell);
+        onAnswer?.();
+      };
+      answers.add(cell);
+      answer.then(
+        (plain) => {
+          if (asked !== generation) return;
+          arrived.set(cell, plain);
+          tell();
+        },
+        (e) => {
+          if (asked !== generation) return;
+          capabilityFault ??= `a capability's answer failed: ${e instanceof Error ? e.message : String(e)}`;
+          tell();
+        },
+      );
     },
   };
 
@@ -1183,6 +1199,8 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
         const held: Advance = kernel.fill(cell, value, { hold: true });
         into.add(held.claims);
       };
+      const waitsFor = (which: Cell | ((c: Cell) => boolean)): boolean =>
+        kernel.waitsFor !== undefined ? kernel.waitsFor(which) : typeof which === "function" ? kernel.waiting().some(which) : kernel.waiting().includes(which);
       let nextPhase = 1;
       const advanceOnce = (): LaunchEnd | undefined => {
         const advanced = kernel.advance();
@@ -1195,12 +1213,11 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
       };
       for (;;) {
         if (capabilityFault !== null) return { kind: "fault", reason: capabilityFault };
-        const all = kernel.waiting();
-        let waiting: readonly Cell[] = all.filter((c) => !stale.has(c));
-        if (waiting.length === 0) {
+        let counts = (c: Cell): boolean => !stale.has(c);
+        if (!waitsFor(counts)) {
           // Only cells an evaluation that is over waited on: this one waits on them too where its value is still a residual.
-          if (waiting.length === all.length || kernel.kind(kernel.current(evaluated.value)) !== "expression") break;
-          waiting = all;
+          if (!waitsFor(() => true) || kernel.kind(kernel.current(evaluated.value)) !== "expression") break;
+          counts = () => true;
         }
         let filled = 0;
         for (const [cell, plain] of arrived) {
@@ -1216,11 +1233,16 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
           if (stop !== undefined) return stop;
           continue;
         }
-        const due = waiting.filter((c) => answers.has(c)).map((c) => answers.get(c)!);
-        if (due.length > 0) {
-          await Promise.race(due);
+        if (waitsFor((c) => counts(c) && answers.has(c))) {
+          // Until the answer comes of one that is waited for.
+          do {
+            came.clear();
+            await new Promise<void>((resolve) => { onAnswer = resolve; });
+            onAnswer = undefined;
+          } while (![...came].some((c) => counts(c) && waitsFor(c)));
           continue;
         }
+        const waiting = kernel.waiting().filter(counts);
         // The kernel waits and no capability's answer is due: the next later phase, if there is one.
         if (later && nextPhase < runPhases.length) {
           over.push(result());
@@ -1271,7 +1293,7 @@ export async function launch(request: Launch): Promise<LaunchOutcome> {
     // own value is still a residual (`settle`).
     const forget = (): void => {
       generation++;
-      for (const c of answers.keys()) stale.add(c);
+      for (const c of answers) stale.add(c);
       for (const c of kernel.waiting()) stale.add(c);
       answers.clear();
       arrived.clear();

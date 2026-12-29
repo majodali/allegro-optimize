@@ -9,6 +9,8 @@ export type Kind = "int" | "float" | "bool" | "text" | "any";
 
 /** Why a function is not compiled. It stays on the machine. */
 export class Unsupported extends Error {}
+/** It is too large for the compiler: then no part of it is left out either. */
+export class TooLarge extends Unsupported {}
 
 export type Node =
   /** 64 bits: an integer or a float, by what is done with it. */
@@ -56,8 +58,13 @@ export type Node =
   | { readonly op: "rest"; readonly left: Left; readonly reads: number; readonly args: readonly Node[] }
   /** An effect, performed by the machine for compiled code: its answer. The arguments are worked out in their order first. */
   | { readonly op: "perform"; readonly by: object; readonly args: readonly Node[] }
-  /** The first of `args`, after an effect. Where many were performed in this call, what is left of it is the machine's to go on with, and the others are what `left` reads. */
-  | { readonly op: "relief"; readonly left: Left; readonly args: readonly Node[] }
+  /**
+   * The first of `args`, which is all that is left of a function's value from here. The call may stop here: then `left` is the machine's to go on with, and the
+   * others are what that reads. `next`: what is evaluated before the call may stop again.
+   */
+  | { readonly op: "stop"; readonly left: Left; readonly next: Node; readonly args: readonly Node[] }
+  /** What only the machine can evaluate. Where that is needed the call stops. The arguments are what it reads. */
+  | { readonly op: "late"; readonly why: string; readonly args: readonly Node[] }
   /** What is refuted whatever it is given. */
   | { readonly op: "refuse" };
 

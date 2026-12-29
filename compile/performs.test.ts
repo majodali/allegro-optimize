@@ -155,3 +155,11 @@ test("the machine compares each effect of what it is answered, where it is told 
   const all = await Promise.all((["machine", "checking", "stumbling"] satisfies Variant[]).map((v) => ran(program(text), v)));
   assert.deepEqual(all.map((r) => r.did), all.map(() => all[0].did));
 });
+
+test("a function that is handed over in a function that writes is called early where that is little work", async () => {
+  const text = `${SAY}sum(f, i, acc) => if i == 0 then acc else sum(f, i - 1, acc + f(i))\ngo(i) =>\n  say(sum((x) => x * i + 1, 200, 0))\n  if i == 0 then 0 else go(i - 1)\ngo(29)`;
+  const r = await ran(program(text), "compiled");
+  assert.equal(r.did.lines.length, 30);
+  // Put off instead, each fold takes a step more, and twice the time.
+  assert.ok(r.steps < 6_140, `${r.steps} steps`);
+});

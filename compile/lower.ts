@@ -8,7 +8,7 @@ import type { Kernel, Rest, Value } from "../next/kernel/interface.js";
 import { Bits, CellV, Decided, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, Refuted, RULES, ScopeV, Struct, Sym, Writer, type V } from "../next/kernel/values.js";
 import { shipped } from "../next/prims/index.js";
 import { infer, mayPerform } from "./infer.js";
-import { Binding, Func, partsOf, PRIMITIVES, Unsupported, type Left, type Node } from "./ir.js";
+import { Binding, Func, partsOf, PRIMITIVES, TooLarge, Unsupported, type Left, type Node } from "./ir.js";
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
 export const NAMES: ReadonlyMap<string, string> = new Map(shipped.map((p) => [p.hash, p.name] as const));
@@ -135,7 +135,7 @@ function openIn(): (v: V) => ReadonlySet<Param | Sym> {
       const { v } = next;
       if (v === undefined) continue;
       if (all.has(v)) continue;
-      if (all.size > MOST_PARTS) throw new Unsupported("it is too large");
+      if (all.size > MOST_PARTS) throw new TooLarge("it is too large");
       all.set(v, v instanceof Param || v instanceof Sym ? new Set([v]) : NOTHING);
       if (v instanceof Param || v instanceof Sym) continue;
       const { parts, closes } = madeOf(v);
@@ -242,13 +242,30 @@ function settleClaims(funcs: readonly Func[], inlined: readonly Node[]): void {
   const decides = deciding();
   for (const f of funcs) {
     if (!f.constant) continue;
-    if (!decides(f.body)) f.asked = undefined;
+    // One that waits may have come by the time it is needed.
+    if (!decides(f.body) && !(f.asked !== undefined && isLate(f.body))) f.asked = undefined;
     else if (f.asked === undefined) {
       f.each = true;
       f.source = undefined;
     }
   }
   if (inlined.some(decides)) throw new Unsupported("a value put off decides a claim, and reads what is around it");
+}
+
+/** True where evaluating it comes to something only the machine can evaluate, or may perform. */
+function isLate(root: Node): boolean {
+  const met = new Set<object>();
+  const toRead = [root];
+  for (let n = toRead.pop(); n !== undefined; n = toRead.pop()) {
+    if (n.op === "late" || n.op === "perform") return true;
+    const inside = n.op === "call" ? n.callee : n.op === "constant" ? n.func : n.op === "bound" ? n.binding : undefined;
+    if (inside !== undefined && !met.has(inside)) {
+      met.add(inside);
+      toRead.push(inside instanceof Func ? inside.body : inside.value);
+    }
+    if (n.op !== "structure" && n.op !== "function") toRead.push(...partsOf(n));
+  }
+  return false;
 }
 
 /** Why a function that performs an effect is not compiled as others are: then it may be as one that performs (`loud`). */
@@ -259,9 +276,10 @@ export const PERFORMS = "it performs an effect";
  * `counting`: the machine calls it, and counts the claims it decides. `leaving`: the machine takes back what is left of a
  * body where that may perform an effect or wait ("rest" in ir.ts). It tells which claims are counted as ones that wait.
  * `loud`: they perform effects themselves (EFFECTS.md, "Performing effects in compiled code"), and what is evaluated keeps the machine's order. Only effects that
- * answer at once: a function that may wait is refused.
+ * answer at once: what else is not compiled is left to the machine where it is needed ("late" in ir.ts). `waiting`: the parameters of the first that may
+ * perform, or wait, when they are evaluated.
  */
-export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false): readonly Func[] {
+export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false, waiting: readonly number[] = []): readonly Func[] {
   const funcs: Func[] = [];
   const rests = new Set<object>();
   const value = (v: V): V => seenThrough(v, (r) => void rests.add(r));
@@ -463,15 +481,23 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   /** What each expression was written as, and where. */
   const origin = new Map<Node, readonly [V, Env | undefined]>();
   const node = (v0: V, env: Env | undefined, f: Func): Node => {
-    if (++nodes > LARGEST) throw new Unsupported("it is too large");
-    if (++depth > 1_000) throw new Unsupported("it is nested too deep");
+    if (++nodes > LARGEST) throw new TooLarge("it is too large");
+    if (++depth > 1_000) throw new TooLarge("it is nested too deep");
     try {
-      const v = value(v0);
-      const n = nodeOf(v, env, f);
-      if (counting && n.op !== "constant") origin.set(n, [v, env]);
+      const n = loud ? nodeOrLate(v0, env, f) : nodeOf(value(v0), env, f);
+      if (counting && n.op !== "constant") origin.set(n, [n.op === "late" ? v0 : value(v0), env]);
       return n;
     } finally {
       depth--;
+    }
+  };
+  /** In code that may perform, what is not compiled stands in the way of nothing else. */
+  const nodeOrLate = (v: V, env: Env | undefined, f: Func): Node => {
+    try {
+      return nodeOf(value(v), env, f);
+    } catch (e) {
+      if (!(e instanceof Unsupported) || e instanceof TooLarge) throw e;
+      return { op: "late", why: e.message, args: f.constant ? [] : (orNone(() => partLeft(v, env, f, false))?.reads ?? []) };
     }
   };
   const nodeOf = (v: V, env: Env | undefined, f: Func): Node => {
@@ -647,7 +673,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       if (places.has(placeOf(at))) continue;
       places.add(placeOf(at));
       met.push([v, placeOf(at)]);
-      if (met.length > MOST_PARTS) throw new Unsupported("it is too large");
+      if (met.length > MOST_PARTS) throw new TooLarge("it is too large");
       if (v instanceof Lazy) toRead.push(v.done ? [v.value, undefined] : [v.value, scopeOf(v, at)]);
       else if (v instanceof CellV) {
         if (!v.filled) return forget(met);
@@ -676,34 +702,46 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     if (!leaving) return node(v0, env, f);
     const v = value(v0);
     if (!performs(v, env)) return node(v0, env, f);
-    if (++nodes > LARGEST) throw new Unsupported("it is too large");
-    if (++depth > 1_000) throw new Unsupported("it is nested too deep");
+    if (++nodes > LARGEST) throw new TooLarge("it is too large");
+    if (++depth > 1_000) throw new TooLarge("it is nested too deep");
     try {
       return (v instanceof Expr ? partly(v, env, f) : undefined) ?? restOf(v, env, f);
     } finally {
       depth--;
     }
   };
-  /** The value of a function that performs itself. After an effect the rest of a body may be left to the machine ("relief" in ir.ts). */
+  /** The value of a function that performs itself. Before what may perform or wait the rest of a body may be left to the machine ("stop" in ir.ts). */
   const loudly = (v0: V, env: Env | undefined, f: Func): Node => {
     const v = value(v0);
-    const head = leaving && v instanceof Expr ? primitiveOf(value(v.fn), env) : undefined;
-    if (!(v instanceof Expr && head instanceof KernelPrim && v.args.length === head.arity && performs(v, env))) return node(v0, env, f);
-    if (++nodes > LARGEST) throw new Unsupported("it is too large");
-    if (++depth > 1_000) throw new Unsupported("it is nested too deep");
+    if (!leaving) return node(v0, env, f);
+    /** The rest of the function from here, which may be left. `next` is what is evaluated first of it. */
+    const from = (body: Node, next: Node): Node => {
+      const left = orNone(() => partLeft(v, env, f, false));
+      return left === undefined ? body : { op: "stop", left: left.left, next, args: [body, ...left.reads] };
+    };
+    const head = v instanceof Expr ? primitiveOf(value(v.fn), env) : undefined;
+    if (!(v instanceof Expr && head instanceof KernelPrim && v.args.length === head.arity && /^(if|block|also|then)$/.test(head.name))) {
+      const n = node(v0, env, f);
+      return from(n, n);
+    }
+    if (++nodes > LARGEST) throw new TooLarge("it is too large");
+    if (++depth > 1_000) throw new TooLarge("it is nested too deep");
     try {
       const [first, second, third] = v.args;
-      if (head.name === "if") return { op: "if", args: [node(first, env, f), loudly(second, env, f), loudly(third, env, f)] };
-      if (head.name === "block" && value(first) instanceof Struct) {
-        const inner = blockOf(value(first), env, f);
-        return inner === undefined ? { op: "refuse" } : { op: "let", body: loudly(second, inner, f) };
+      if (head.name === "if") {
+        const test = node(first, env, f);
+        return from({ op: "if", args: [test, loudly(second, env, f), loudly(third, env, f)] }, test);
       }
-      if (head.name !== "also" && head.name !== "then") return node(v0, env, f);
+      if (head.name === "block") {
+        const inner = value(first) instanceof Struct ? blockOf(value(first), env, f) : undefined;
+        if (inner !== undefined) return { op: "let", body: loudly(second, inner, f) };
+        const n = node(v0, env, f);
+        return from(n, n);
+      }
       const line = value(first);
+      const it = node(isClaim(line) ? line.args[0] : line, env, f);
       const body = loudly(second, env, f);
-      const left = performs(line, env) ? orNone(() => partLeft(second, env, f, false)) : undefined;
-      const rest: Node = left === undefined ? body : { op: "relief", left: left.left, args: [body, ...left.reads] };
-      return isClaim(line) ? { op: "claim", ...(counting ? { site: line } : {}), args: [node(line.args[0], env, f), rest] } : { op: "after", args: [node(line, env, f), rest] };
+      return from(isClaim(line) ? { op: "claim", ...(counting ? { site: line } : {}), args: [it, body] } : { op: "after", args: [it, body] }, it);
     } finally {
       depth--;
     }
@@ -968,6 +1006,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     if (f.asValue && f.captures.length === 0) f.itself = left(valued.get(f))?.left;
   }
   rests.forEach((r) => funcs[0].rests.add(r));
+  waiting.forEach((i) => funcs[0].performing.add(i));
   infer(funcs);
   // Such a value is evaluated wherever it is read, and what it performs would be performed at each.
   if (loud && inlined.some((n) => mayPerform(n, from.get(n) as Func))) throw new Unsupported("a value put off may perform an effect, and reads what is around it");

@@ -36,7 +36,8 @@ export function needsOf(n: Node, f: Func, memo: Map<Binding, Needs>): Needs {
       return f.loud && mayPerform(n.args[0], f) ? first : union(first, both(needsOf(n.args[1], f, memo), needsOf(n.args[2], f, memo)));
     }
     // What a claim guards is not started before the claim holds: it may not end where it does not.
-    case "claim": case "after": case "relief": return needsOf(n.args[0], f, memo);
+    case "claim": case "after": case "stop": return needsOf(n.args[0], f, memo);
+    case "late": return NOTHING;
     case "call": return all(n.args.filter((_, i) => n.callee.strict.has(i)));
     case "apply": return needsOf(n.args[0], f, memo);
     // The entry put in is evaluated when it is read, and what a field holds too.
@@ -52,7 +53,7 @@ export function needsOf(n: Node, f: Func, memo: Map<Binding, Needs>): Needs {
 /** True where evaluating an expression may perform an effect. */
 export function mayPerform(n: Node, f: Func): boolean {
   switch (n.op) {
-    case "perform": return true;
+    case "perform": case "late": return true;
     case "param": return f.performing.has(n.index);
     case "bound": return n.binding.performs;
     case "call": return n.callee.performs;
@@ -60,7 +61,7 @@ export function mayPerform(n: Node, f: Func): boolean {
     case "function": case "structure": case "constant": return false;
     case "apply": case "spread": return f.loud;
     case "put": return n.args.slice(0, 2).some((x) => mayPerform(x, f));
-    case "write": case "relief": return mayPerform(n.args[0], f);
+    case "write": case "stop": return mayPerform(n.args[0], f);
     default: return partsOf(n).some((x) => mayPerform(x, f));
   }
 }
@@ -69,9 +70,38 @@ export function firstOf(n: Node): Binding | undefined {
   switch (n.op) {
     case "bound": return n.binding;
     case "let": return firstOf(n.body);
-    case "param": case "function": case "structure": case "constant": case "call": case "rest": return undefined;
+    case "param": case "function": case "structure": case "constant": case "call": case "rest": case "late": return undefined;
     default: return partsOf(n).length === 0 ? undefined : firstOf(partsOf(n)[0]);
   }
+}
+/**
+ * What stands around the argument at a place, while that is evaluated: "fork" where the machine has something else to do if it waits, which may perform, refuse or not end;
+ * "use" where only that value is needed, for another; undefined where it is the expression's own value.
+ */
+export function around(n: Node, i: number, f: Func): "fork" | "use" | undefined {
+  switch (n.op) {
+    case "if": return i === 0 ? "use" : undefined;
+    case "claim": case "after": return i === 0 ? "fork" : undefined;
+    case "stop": case "let": return undefined;
+    // The machine works these out in full, their entries each for itself.
+    case "perform": case "spread": case "apply": case "carried": case "write": return "fork";
+    case "same":
+      if (n.args.every((a) => a.op !== "symbol") && n.args.some((a) => givesOf(a, f) === "any")) return "fork";
+  }
+  return partsOf(n).some((a, j) => j > i && !harmless(a, f)) ? "fork" : "use";
+}
+/** The names among the arguments after a place that make the machine have something else to do there, where only names do: each does while it is not worked out. */
+export function namesAfter(n: Node, i: number, f: Func): readonly Binding[] | undefined {
+  if (n.op !== "prim" && n.op !== "same") return undefined;
+  const after = n.args.slice(i + 1).filter((a) => !harmless(a, f));
+  return after.every((a) => a.op === "bound") ? after.map((a) => (a as Extract<Node, { op: "bound" }>).binding) : undefined;
+}
+/** The same for the name evaluated before all else (`firstOf`). */
+export function aroundFirst(n: Node, f: Func): "fork" | "use" | undefined {
+  if (n.op === "bound") return undefined;
+  if (n.op === "let") return aroundFirst(n.body, f);
+  const [here, inside] = [around(n, 0, f), aroundFirst(partsOf(n)[0], f)];
+  return here === "fork" || inside === "fork" ? "fork" : here ?? inside;
 }
 /** What may perform, from "nothing" up, until nothing changes. */
 function findPerforming(funcs: readonly Func[]): void {
@@ -106,7 +136,7 @@ function findOutermost(funcs: readonly Func[]): void {
         if (n.op === "let") walk(n.body);
         if (n.op === "if") n.args.slice(1).forEach(walk);
         if (n.op === "claim" || n.op === "after") walk(n.args[1]);
-        if (n.op === "relief") walk(n.args[0]);
+        if (n.op === "stop") walk(n.args[0]);
       };
       walk(f.body);
       each(f, (n) => {
@@ -158,7 +188,7 @@ export function givesOf(n: Node, f: Func, bound: (b: Binding) => Gives = (b) => 
     case "spelling": return "text";
     case "if": return meet(givesOf(n.args[1], f, bound, result), givesOf(n.args[2], f, bound, result));
     case "claim": case "after": return givesOf(n.args[1], f, bound, result);
-    case "relief": return givesOf(n.args[0], f, bound, result);
+    case "stop": return givesOf(n.args[0], f, bound, result);
     case "call": return result(n.callee);
     case "let": return givesOf(n.body, f, bound, result);
     case "refuse": case "rest": return undefined;
@@ -177,7 +207,7 @@ export function carriesOf(n: Node, f: Func): boolean {
     case "constant": return n.func.resultCarries;
     case "if": return carriesOf(n.args[1], f) || carriesOf(n.args[2], f);
     case "claim": case "after": return carriesOf(n.args[1], f);
-    case "relief": return carriesOf(n.args[0], f);
+    case "stop": return carriesOf(n.args[0], f);
     case "let": return carriesOf(n.body, f);
     default: return false;
   }
@@ -222,14 +252,14 @@ function demands(funcs: readonly Func[]): Map<Func, Set<Use>[]> {
     }
     if (n.op === "if") return [n.args[1], n.args[2]].map((x) => ask(x, kind, f)).some((x) => x);
     if (n.op === "claim" || n.op === "after") return ask(n.args[1], kind, f);
-    if (n.op === "relief") return ask(n.args[0], kind, f);
+    if (n.op === "stop") return ask(n.args[0], kind, f);
     return n.op === "let" && ask(n.body, kind, f);
   };
   const handed: [arg: Node, from: Func, to: Set<Use>][] = [];
   for (const f of funcs) if (f.fields) {
     ask(f.body, "whole", f);
     each(f, (n) => {
-      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : n.op === "rest" ? n.args.slice(0, n.reads) : n.op === "relief" ? n.args.slice(1) : [];
+      const kept = n.op === "structure" || n.op === "write" ? n.args : n.op === "put" ? [n.args[2]] : n.op === "carried" ? [n.args[0], n.args[2]] : n.op === "apply" ? n.args.slice(1) : n.op === "rest" ? n.args.slice(0, n.reads) : n.op === "stop" ? n.args.slice(1) : n.op === "late" ? n.args : [];
       for (const a of kept) ask(a, "whole", f);
     });
   }

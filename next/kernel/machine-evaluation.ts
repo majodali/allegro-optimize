@@ -793,6 +793,8 @@ export function makeEvaluation(m: MachineState) {
     }
     v.rests = [...v.rests, ...rests];
     v.value = r;
+    // It was begun: where it waits, it goes on from what it came to, and is not asked for from its start, which would perform again what it performed.
+    if (v instanceof PutOff) v.call = undefined;
     if (r instanceof Refuted && p !== undefined && !counted) refutedAs(r, written, v.scope);
     if (r instanceof Refuted || known(r)) {
       v.done = true;

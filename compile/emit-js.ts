@@ -6,7 +6,7 @@
 //   "bigint"   a BigInt, wrapped to 64 bits after each operation: always right, and slower.
 // What refuses throws REFUSE. Whoever runs the code takes both up (index.ts).
 
-import { carriesOf, firstOf, givesOf, harmless, mayPerform, needsOf, type Needs } from "./infer.js";
+import { around, aroundFirst, namesAfter, carriesOf, firstOf, givesOf, harmless, mayPerform, needsOf, type Needs } from "./infer.js";
 import { partsOf, PRIMITIVES, Unsupported, type Binding, type Func, type Kind, type Left, type Node } from "./ir.js";
 import { runtimeNames, type Mode } from "./runtime-js.js";
 
@@ -200,6 +200,8 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   const begun = new Set<Binding>();
   const later = new Map<Binding, string>();
   let [loops, closes] = [false, false];
+  /** The variables for what was around an argument. */
+  let places = 0;
 
   /** True in code for deep recursion, and there what a call of this function gives, or what a value put off gives. */
   const deep = shared.deep !== undefined;
@@ -209,6 +211,24 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   /** Code of a value without the fields it may carry. */
   const content = (n: Node, code: string): string => (carriesOf(n, f) ? `U(${code})` : code);
   const bare = (n: Node, held: Held): string => content(n, expr(n, "any", held));
+
+  /** Code that tells, while it runs, what stands around what it evaluates (`around` in infer.ts), for where that waits. */
+  const holding = (as: "fork" | "use" | undefined, code: string): string => (as === undefined ? code : `(HOLD.${as}s++, q = ${code}, HOLD.${as}s--, q)`);
+  /** An argument of an expression, evaluated. */
+  const arg = (n: Node, i: number, want: Kind, held: Held): string => {
+    const a = partsOf(n)[i];
+    if (!f.loud || !mayPerform(a, f)) return expr(a, want, held);
+    const as = around(n, i, f);
+    const names = as === "fork" ? namesAfter(n, i, f)?.filter((b) => !held.has(b)) : undefined;
+    if (names === undefined) return holding(as, expr(a, want, held));
+    // Those worked out by now give the machine nothing to do.
+    names.forEach((b) => variables.add(b));
+    const w = `w${places++}`;
+    return `(HOLD.uses++, ${w} = HOLD.forks, HOLD.forks += ${names.length === 0 ? "0" : `${names.map((b) => `v${b.id} === undefined`).join(" || ")} ? 1 : 0`}, q = ${expr(a, want, held)}, HOLD.forks = ${w}, HOLD.uses--, q)`;
+  };
+  /** An expression that evaluates what it is given in its own way, or runs code not known here. */
+  const inFull = (n: Node, code: string): string => (f.loud && (n.op !== "perform" ? mayPerform(n, f) : n.args.some((a) => mayPerform(a, f))) ? holding("fork", code) : code);
+  const bareArg = (n: Node, i: number, held: Held): string => content(partsOf(n)[i], arg(n, i, "any", held));
 
   /** An expression evaluated, as code of this kind. */
   const expr = (n: Node, want: Kind, held: Held): string => {
@@ -231,35 +251,35 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       }
       case "prim": {
         const [takes, gives] = PRIMITIVES[n.name];
-        return to(prim(n.name, n.args.map((a, i) => expr(a, takes[i], held)), mode), gives);
+        return to(prim(n.name, n.args.map((_, i) => arg(n, i, takes[i], held)), mode), gives);
       }
       case "same": {
         const [a, b] = n.args;
-        if (b.op === "symbol") return to(`sameSymbol(${expr(a, "any", held)}, ${expr(b, "any", held)})`, "bool");
-        if (a.op === "symbol") return to(`sameSymbol(${expr(b, "any", held)}, ${expr(a, "any", held)})`, "bool");
+        if (b.op === "symbol") return to(`sameSymbol(${arg(n, 0, "any", held)}, ${expr(b, "any", held)})`, "bool");
+        if (a.op === "symbol") return to(`sameSymbol(${arg(n, 1, "any", held)}, ${expr(a, "any", held)})`, "bool");
         const [x, y] = [giving(a), giving(b)];
         const kind = x === "word" ? y : y === "word" ? x : x === y ? x : "any";
         // A text longer than eight bytes costs steps to compare.
-        if (kind === "text" && !n.args.some((x) => x.op === "text" && x.bytes.length < 8)) return to(`sameText(${expr(a, kind, held)}, ${expr(b, kind, held)})`, "bool");
-        if (kind === "int" || kind === "text" || kind === "bool") return to(`(${expr(a, kind, held)} === ${expr(b, kind, held)})`, "bool");
+        if (kind === "text" && !n.args.some((x) => x.op === "text" && x.bytes.length < 8)) return to(`sameText(${arg(n, 0, kind, held)}, ${arg(n, 1, kind, held)})`, "bool");
+        if (kind === "int" || kind === "text" || kind === "bool") return to(`(${arg(n, 0, kind, held)} === ${arg(n, 1, kind, held)})`, "bool");
         // Equality is of bits: zero is not minus zero, and what is not a number is itself.
-        if (kind === "float") return to(`Object.is(${expr(a, kind, held)}, ${expr(b, kind, held)})`, "bool");
-        return to(`same(${bare(a, held)}, ${bare(b, held)})`, "bool");
+        if (kind === "float") return to(`Object.is(${arg(n, 0, kind, held)}, ${arg(n, 1, kind, held)})`, "bool");
+        return to(inFull(n, `same(${bare(a, held)}, ${bare(b, held)})`), "bool");
       }
       case "get": {
         const [o, key] = n.args;
         if (key.op === "symbol") {
           const i = shared.symbol(key.symbol);
           shared.read.add(i);
-          return to(deep ? awaited(`open${i}(${bare(o, held)})`) : `get${i}(${bare(o, held)})`, "any");
+          return to(deep ? awaited(`open${i}(${bareArg(n, 0, held)})`) : `get${i}(${bareArg(n, 0, held)})`, "any");
         }
-        return to(deep ? awaited(`entryOpen(${bare(o, held)}, ${bare(key, held)})`) : `get(${bare(o, held)}, ${bare(key, held)})`, "any");
+        return to(deep ? awaited(`entryOpen(${bareArg(n, 0, held)}, ${bareArg(n, 1, held)})`) : `get(${bareArg(n, 0, held)}, ${bareArg(n, 1, held)})`, "any");
       }
-      case "count": return to(mode === "numbers" ? `count(${bare(n.args[0], held)})` : `BigInt(count(${bare(n.args[0], held)}))`, "int");
-      case "kind": return to(`kind(${bare(n.args[0], held)})`, "any");
-      case "spelling": return to(`spelled(${bare(n.args[0], held)})`, "text");
-      case "key": return to(`keyAt(${bare(n.args[0], held)}, ${expr(n.args[1], "int", held)})`, "any");
-      case "put": return to(`added(${bare(n.args[0], held)}, ${bare(n.args[1], held)}, ${quiet(n.args[2], held)})`, "any");
+      case "count": return to(mode === "numbers" ? `count(${bareArg(n, 0, held)})` : `BigInt(count(${bareArg(n, 0, held)}))`, "int");
+      case "kind": return to(`kind(${bareArg(n, 0, held)})`, "any");
+      case "spelling": return to(`spelled(${bareArg(n, 0, held)})`, "text");
+      case "key": return to(`keyAt(${bareArg(n, 0, held)}, ${arg(n, 1, "int", held)})`, "any");
+      case "put": return to(`added(${bareArg(n, 0, held)}, ${bareArg(n, 1, held)}, ${quiet(n.args[2], held)})`, "any");
       case "write": {
         const [x, e] = n.args;
         const plain = x.op === "structure" || x.op === "function" || /^(int|float|bool|text)$/.test(giving(x) ?? "");
@@ -267,15 +287,16 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         return to(plain ? `new Carrying(${code}, ${field}, ${quiet(e, held)}, undefined)` : `carry(${code}, ${field}, ${quiet(e, held)})`, "any");
       }
       case "carried": return to(`((q = ${deep ? "heldOpen" : "heldIn"}(${expr(n.args[0], "any", held)}, ${expr(n.args[1], "any", held)})) !== undefined ? ${deep ? "q instanceof Thunk ? (yield q) : q" : "q"} : ${expr(n.args[2], "any", held)})`, "any");
-      case "if": return `(${expr(n.args[0], "bool", held)} ? ${expr(n.args[1], want, held)} : ${expr(n.args[2], want, held)})`;
-      case "claim": return `(${expr(n.args[0], "bool", held)} ? ${counted(n.site, (t) => `(${t}, ${expr(n.args[1], want, held)})`) ?? expr(n.args[1], want, held)} : R())`;
-      case "after": return `(${expr(n.args[0], "any", held)}, ${expr(n.args[1], want, held)})`;
+      case "if": return `(${arg(n, 0, "bool", held)} ? ${expr(n.args[1], want, held)} : ${expr(n.args[2], want, held)})`;
+      case "claim": return `(${arg(n, 0, "bool", held)} ? ${counted(n.site, (t) => `(${t}, ${expr(n.args[1], want, held)})`) ?? expr(n.args[1], want, held)} : R())`;
+      case "after": return `(${arg(n, 0, "any", held)}, ${expr(n.args[1], want, held)})`;
       case "call": return to(result(n.callee, `f${n.callee.id}(${n.args.map((a, i) => handed(n.callee, i, a, held)).join(", ")})`), n.callee.result);
-      case "apply": return to(`${deep ? "(yield called" : "code"}(${bare(n.args[0], held)}, ${n.args.length - 1})(${n.args.slice(1).map((a) => quiet(a, held)).join(", ")})${deep ? ")" : ""}`, "any");
-      case "spread": return to(`${deep ? "(yield spreadDeep" : "spread"}(${bare(n.args[0], held)}, ${bare(n.args[1], held)})${deep ? ")" : ""}`, "any");
+      case "apply": return to(inFull(n, `${deep ? "(yield called" : "code"}(${bare(n.args[0], held)}, ${n.args.length - 1})(${n.args.slice(1).map((a) => quiet(a, held)).join(", ")})${deep ? ")" : ""}`), "any");
+      case "spread": return to(inFull(n, `${deep ? "(yield spreadDeep" : "spread"}(${bare(n.args[0], held)}, ${bare(n.args[1], held)})${deep ? ")" : ""}`), "any");
       case "let": return expr(n.body, want, held);
       case "perform": return to(`perform(${shared.effect(n.by)}, [${n.args.map((a) => expr(a, "any", held)).join(", ")}])`, "any");
-      case "relief": return expr(n.args[0], want, held);
+      case "stop": return expr(n.args[0], want, held);
+      case "late": return to("L()", "any");
       case "refuse": return "R()";
       case "rest": throw new Error("what is left stands inside something");
     }
@@ -317,7 +338,18 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       else off = n.binding.kind !== "float" ? `new Thunk(${b})` : `new Thunk((w) => w ? ${b} : ${value})`;
     } else {
       const evaluated = expr(n, "any", held);
-      if (evaluated.includes("yield")) off = `put_off(function* () { return ${evaluated}; }${f.leftOf === undefined ? "" : `, () => ${leftBy(n, held)}`})`;
+      if (f.loud && mayPerform(n, f)) {
+        // Where the call may stop so that this is still to be made (`from` in HOLD).
+        const value = `{ const was = HOLD.from; if (HOLD.forks === 0) HOLD.from = s; const x = ${evaluated}; HOLD.from = was; return x; }`;
+        const left = f.leftOf === undefined ? undefined : leftBy(n, held);
+        off = `((s) => ${evaluated.includes("yield") ? `put_off(function* () ${value}${left === undefined ? "" : `, () => ${left}`})` : left === undefined ? `new Thunk(() => ${value})` : `new Thunk((w) => { if (w) return ${left}; ${value} })`})(STOP.n)`;
+        // What it reads that is at hand is worked out now: it then stands in the way of nothing.
+        const now = [...readsOf(n)].filter((b) => !held.has(b) && !harmless(b.value, f) && givesOf(b.value, f) === b.kind && b.kind !== "float").flatMap((b) => {
+          const code = ready(b.value, held, { left: 24 });
+          return code === undefined ? [] : [(variables.add(b), begun.add(b), `v${b.id} === undefined && (v${b.id} = ${code})`)];
+        });
+        if (now.length > 0) off = `(${now.join(", ")}, ${off})`;
+      } else if (evaluated.includes("yield")) off = `put_off(function* () { return ${evaluated}; }${f.leftOf === undefined ? "" : `, () => ${leftBy(n, held)}`})`;
       else off = f.leftOf === undefined ? `new Thunk(() => ${evaluated})` : `new Thunk((w) => w ? ${leftBy(n, held)} : ${evaluated})`;
     }
     return at === undefined ? off : `((q = ${at}) !== undefined ? q : ${off})`;
@@ -362,6 +394,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         return f.lazy.has(n.index) ? `seen(p${n.index})` : expr(n, "any", held);
       case "bound": return held.has(n.binding) ? expr(n, "any", held) : ready(n.binding.value, held, room);
       case "let": return ready(n.body, held, room);
+      case "stop": return ready(n.args[0], held, room);
       case "get": {
         if (n.args[1].op !== "symbol") {
           const all = parts(n.args);
@@ -462,6 +495,16 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     return deep && (waiting.has(b) || (later.get(b) === "" && mayWait(b))) ? `(yield d${b.id}())` : `${by}()`;
   };
   const mayWait = (b: Binding): boolean => [b, ...reads(b)].some((x) => waits(x.value, f, shared.deep as ReadonlySet<Func>));
+  /** The names an expression reads itself. */
+  const readsOf = (n: Node): ReadonlySet<Binding> => {
+    const out = new Set<Binding>();
+    const walk = (x: Node): void => {
+      if (x.op === "bound") out.add(x.binding);
+      else partsOf(x).forEach(walk);
+    };
+    walk(n);
+    return out;
+  };
   /** The bindings a binding's value reads, and what those read. */
   const reads = (b: Binding): ReadonlySet<Binding> => {
     const known = reading.get(b);
@@ -479,8 +522,21 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     return out;
   };
 
+  /** Gives what is left of the function to the machine. */
+  const leaving = (left: Left, reads: readonly Node[], held: Held): string => {
+    const values = reads.map((a) => {
+      if (a.op !== "bound" || held.has(a.binding)) return put(a, held);
+      variables.add(a.binding);
+      // What was put off may read it too, and then both must have the same.
+      return later.has(a.binding) ? `b${a.binding.id}` : `(v${a.binding.id} === undefined ? undefined : ${as(`v${a.binding.id}`, a.binding.kind, "any")})`;
+    });
+    return `throw new Leave(lefts[${shared.left(left)}], [${values.join(", ")}]);\n`;
+  };
+
   /** Statements that evaluate an expression and put its value where it goes. */
   const run = (n: Node, before: Held, pad: string, sink: Sink): string => {
+    // What is worked out ahead for what follows comes after the place to stop: nothing is lost there.
+    if (n.op === "stop") return `${f.outermost && mayPerform(n.next, f) && !(n.next.op === "call" && n.next.callee.outermost && !n.next.args.some((a) => mayPerform(a, f))) ? `${pad}if (stops()) ${leaving(n.left, n.args.slice(1), before)}` : ""}${run(n.args[0], before, pad, sink)}`;
     // What it surely needs is evaluated first, each after what it reads.
     const needs = needsOf(n, f, memo);
     // One that performs does so in its place: before all else only where it is what comes first.
@@ -497,7 +553,10 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       variables.add(b);
       const known = begun.has(b);
       begun.add(b);
-      text += known ? `${pad}if (v${b.id} === undefined) {\n${run(b.value, held, pad + "  ", b)}${pad}}\n` : run(b.value, held, pad, b);
+      const by = b === first && b.performs ? aroundFirst(n, f) : undefined;
+      const code = run(b.value, held, known ? pad + "  " : pad, b);
+      const kept = by === undefined ? code : `${pad}HOLD.${by}s++;\n${code}${pad}HOLD.${by}s--;\n`;
+      text += known ? `${pad}if (v${b.id} === undefined) {\n${kept}${pad}}\n` : kept;
       held.add(b);
     };
     if (needs !== "all") for (const b of needs) if (typeof b !== "number" && !waitsFor(b)) work(b);
@@ -505,20 +564,11 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   };
   const last = (n: Node, held: Held, pad: string, sink: Sink): string => {
     if (n.op === "let") return last(n.body, held, pad, sink);
-    if (n.op === "if") return `${pad}if (${expr(n.args[0], "bool", held)}) {\n${run(n.args[1], held, pad + "  ", sink)}${pad}} else {\n${run(n.args[2], held, pad + "  ", sink)}${pad}}\n`;
-    if (n.op === "claim") return `${pad}if (!${expr(n.args[0], "bool", held)}) R();\n${counted(n.site, (t) => `${pad}${t};\n`) ?? ""}${run(n.args[1], held, pad, sink)}`;
-    if (n.op === "after") return `${pad}${expr(n.args[0], "any", held)};\n${run(n.args[1], held, pad, sink)}`;
-    if (n.op === "relief" && !f.outermost) return run(n.args[0], held, pad, sink);
-    if (n.op === "rest" || n.op === "relief") {
-      const values = (n.op === "rest" ? n.args.slice(0, n.reads) : n.args.slice(1)).map((a) => {
-        if (a.op !== "bound" || held.has(a.binding)) return put(a, held);
-        variables.add(a.binding);
-        // What was put off may read it too, and then both must have the same.
-        return later.has(a.binding) ? `b${a.binding.id}` : `(v${a.binding.id} === undefined ? undefined : ${as(`v${a.binding.id}`, a.binding.kind, "any")})`;
-      });
-      const leave = `throw new Leave(lefts[${shared.left(n.left)}], [${values.join(", ")}]);\n`;
-      return n.op === "rest" ? pad + leave : `${pad}if (manySaid()) ${leave}${run(n.args[0], held, pad, sink)}`;
-    }
+    if (n.op === "if") return `${pad}if (${arg(n, 0, "bool", held)}) {\n${run(n.args[1], held, pad + "  ", sink)}${pad}} else {\n${run(n.args[2], held, pad + "  ", sink)}${pad}}\n`;
+    if (n.op === "claim") return `${pad}if (!${arg(n, 0, "bool", held)}) R();\n${counted(n.site, (t) => `${pad}${t};\n`) ?? ""}${run(n.args[1], held, pad, sink)}`;
+    if (n.op === "after") return `${pad}${arg(n, 0, "any", held)};\n${run(n.args[1], held, pad, sink)}`;
+    if (n.op === "stop") return run(n, held, pad, sink);
+    if (n.op === "rest") return pad + leaving(n.left, n.args.slice(0, n.reads), held);
     if (sink !== "return") return `${pad}v${sink.id} = ${expr(n, sink.kind, held)};\n`;
     if (n.op === "call" && n.callee === f) {
       // A call of itself as its value goes round: no room is taken for each turn.
@@ -545,6 +595,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     // A step for each call and each turn. A constant is no call.
     `  ${loops ? "L: for (;;) " : ""}{${f.constant ? "" : " if (--FUEL.n < 0) FUEL.more();"}`,
     ...(own && names.length > 0 ? [`    let ${names.map((i) => `p${i} = a${i}`).join(", ")};`] : []),
+    ...(places > 0 ? [`    let ${Array.from({ length: places }, (_, i) => `w${i}`).join(", ")};`] : []),
     ...(variables.size > 0 ? [`    let ${[...variables].map((b) => `v${b.id}`).join(", ")};`] : []),
     [...later.values()].join("") + body.replaceAll("\0", own ? "a" : "p") + "  }",
     "}",
@@ -617,6 +668,6 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
     }
   }()].join("");
   const now = nows.get(funcs[0]);
-  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave, lasting, perform } = HOST;\nlet q;\n// Works a constant out.\nfunction kept(f) { lasting.n++; try { return f(); } finally { lasting.n--; } }\n`;
+  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave, lasting, perform, HOLD, STOP } = HOST;\nlet q;\n// Works a constant out.\nfunction kept(f) { lasting.n++; try { return f(); } finally { lasting.n--; } }\n`;
   return { symbols: symbols.all, lefts: shared.lefts, effects: shared.effects, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: ${shared.deep?.has(funcs[0]) ? "(...args) => drive(f0(...args))" : "f0"}, value: ${codeOf(funcs[0], [], now, undefined, undefined, shared.deep)}, closed: ${closedOver(funcs[0], last, now, shared.deep)} };\n` };
 }

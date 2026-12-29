@@ -31,6 +31,7 @@ One place: `machine-evaluation.ts`, where a call of a composed function opens it
    a time, where the machine starts all that a primitive takes: `m3/wait-all.alg` came out in another order.
    - First `enter.ts` looks whether an effect or an unfilled cell can be reached from the argument. If so, the
      machine evaluates the call at once.
+   - **Unless it would do nothing else until it has that value** (2026-12-29). Then it works it out, performs and waits, and asks the call again: `EFFECTS.md`, "Values that wait".
    - What that misses, the machine stops at the effect or the wait, and evaluates the call itself. This
      repeats work, and did so for whole programs before there was a look first: a line
      `output.write(show(...))` is itself an argument, and was worked out twice.

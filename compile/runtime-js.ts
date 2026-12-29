@@ -17,10 +17,10 @@ export const DEEPEST = 2_000_000;
 /** How many calls may be made to work one value out early: many where that has paid, and few where it has not. */
 const [MANY_CALLS, FEW] = [256, 16];
 
-/** After so many effects in one call, what is left of it goes back to the machine ("relief" in ir.ts), which then forgets them. */
+/** After so many effects in one call, it stops where it next may ("stop" in ir.ts), and the machine forgets them. */
 const RELIEF = 4096;
 
-const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped, HUSH, SAID } = HOST;
+const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped, HUSH, SAID, STOP, HOLD, LATE } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
 const FUEL = HOST.fuel;
 function charge(bits) { if (bits >= 64) FUEL.spend(Math.floor(bits / 64)); }
@@ -48,14 +48,19 @@ function force(t) {
 }
 // While a value is tried, each other that it needs is a step, and one that was not to be had is not tried again.
 function tried(t) { if (t.hard || --FUEL.n < 0) throw TOO_LONG; }
+// Counts the places a call may stop at, and is true where it is to: at the one it was told, or after many effects.
+function stops() { return ++STOP.n === STOP.at || SAID.n > ${RELIEF}; }
+// What only the machine can evaluate.
+function L() { throw LATE; }
 // What is worked out in it performs nothing: \`perform\`, in index.ts, then gives the call back to the machine. That is so of what
 // is put in a structure or handed to a function that is a value, as whoever reads it takes it for pure.
-function manySaid() { return SAID.n > ${RELIEF}; }
 function quietly(f) { HUSH.n++; try { return f(); } finally { HUSH.n--; } }
 function hushed(t) {
-  if (!(t instanceof Thunk) || t.v !== undefined || t.from !== undefined) return t;
+  if (!(t instanceof Thunk) || t.v !== undefined) return t;
   const { f, d } = t;
   const it = new Thunk((w) => w ? (t.v !== undefined ? t.v : f) : quietly(() => force(t)), d === undefined ? undefined : function* () { if (t.v !== undefined) return t.v; HUSH.n++; try { return yield t; } finally { HUSH.n--; } });
+  // What the machine handed over is given back as it was. It may wait, and whoever reads it does not know that.
+  it.from = t.from;
   return it;
 }
 function F(x) { return x instanceof Thunk ? force(x) : x; }
@@ -310,13 +315,14 @@ function look(x) {
 // after. Nothing may need it, so it is given few steps, and stays put off where they do not do, or it refuses or decides a claim.
 function attempt(x) {
   if (x.hard) return undefined;
-  const { n, most, at } = CALLS, waiting = WAITING.n;
+  const { n, most, at } = CALLS, waiting = WAITING.n, { uses, forks, from } = HOLD;
   try {
     FUEL.attempt(() => { force(x); });
   } catch (e) {
     if (!stopped(e)) throw e;
     x.hard = true;
     WAITING.n = waiting;
+    [HOLD.uses, HOLD.forks, HOLD.from] = [uses, forks, from];
   }
   CALLS.n = n;
   CALLS.most = most;

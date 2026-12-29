@@ -80,8 +80,11 @@ export class Remaining {
   constructor(readonly part: V, readonly scope: ScopeV) {}
 }
 export class Needed {
-  /** `givenUp` is called where the machine does not work it out, and evaluates the call. */
-  constructor(readonly value: Lazy, readonly givenUp: () => void) {}
+  /**
+   * `givenUp` is called where the machine does not work it out, and evaluates the call. `alone`: until it has the value, the machine would do nothing else for the call,
+   * and nothing was done for it: so the value may perform, and wait. `passed`: it may be the call's own value.
+   */
+  constructor(readonly value: Lazy, readonly givenUp: () => void, readonly alone?: { readonly passed: boolean }) {}
 }
 /** A call the machine evaluates, that an `Enter` may answer while it is open. */
 export class OpenedCall {
@@ -162,14 +165,26 @@ export function makeEntered(m: MachineState) {
     return inPlace(taken.value, scope);
   };
   /**
-   * What is needed is worked out here, and only where that performs nothing and waits for nothing. Else the
+   * What is needed is worked out here, and only where that performs nothing and waits for nothing, or the machine would do nothing else until then. Else the
    * machine evaluates the call: it starts what a primitive takes together, and orders what is performed.
    */
   const enteredGen = function* (enter: Enter, fn: Fn, given: readonly V[], scope: ScopeV, machine: () => Step, first: Needed, ctl: Ctl): Gen {
     const waits = new Refuted("it would wait", undefined);
     let r: ReturnType<Enter> = first;
     for (let turn = 1; r instanceof Needed; turn++) {
-      const { value: needed, givenUp }: Needed = r;
+      const { value: needed, givenUp, alone }: Needed = r;
+      if (alone !== undefined) {
+        ctl.pass = alone.passed;
+        const s = ev.needStep(ev.evaluate(needed, scope), scope);
+        if (s instanceof Call) yield s;
+        ctl.pass = undefined;
+        if (!needed.done || needed.value instanceof Refuted) {
+          givenUp();
+          return machine();
+        }
+        r = asked(enter, fn, given, turn);
+        continue;
+      }
       m.withoutEffects++;
       ctl.onSuspend = () => waits;
       try {

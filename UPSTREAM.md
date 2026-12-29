@@ -18,6 +18,8 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 - `next/kernel/machine-evaluation.ts` and `machine-state.ts`: looking ahead, a value that is still not known is not worked out again while nothing has moved (`lookedOver`, 2026-12-29). Also
   proposed to Allegro (`proposals/README.md`, 1). Here it counts too, as something that moved, a value put off that compiled code has worked out. `oracle/kernel.ts` is not mended.
 - `next/kernel/machine-evaluation.ts`, `machine-observer.ts`, `machine-state.ts`, `interface.ts` and `next/launch/output.ts`: effects are performed for compiled code, kept and compared (`effect`, 2026-12-29), and `atOnce` says of one that it answers at once.
+- `next/kernel/interface.ts`, `machine-observer.ts` and `next/launch/launcher.ts`: `waitsFor`, so that the launcher does not go through all that waits at each answer (2026-12-29). Proposed to Allegro (`proposals/README.md`, 5).
+- `next/kernel/machine-evaluation.ts`: a value given back put off that was begun, and waits, goes on from there and is not asked for again from its start (2026-12-29).
 - `next/kernel/core.ts`: `decidedElsewhere` counts the claims compiled code decides.
 - `next/kernel/core.ts` and `values.ts`: the rule each metadata field is registered with is kept in `RULES`, for the compiler to
   read. The kernel itself does not use it.

@@ -99,8 +99,8 @@ A list given back with its tail put off, and then gone through by another functi
 
 ## Not compiled
 
-Effects that may wait, `then` around those, and cells: a function that comes to one is compiled up to it where the
-machine calls it, and gives back the rest. Effects that answer at once are performed in compiled code where the machine calls it (`EFFECTS.md`). Not compiled at all are modules and keys, fields with another rule, the outcome
+Effects that may wait, `then` around those, and cells: a function that comes to one is compiled around it, and the machine does the waiting (`EFFECTS.md`, "Values that wait"). Effects that answer at once are performed in compiled code where the machine calls it. In a function that may perform or wait, anything else that is not compiled
+is left to the machine too, and the rest of the function is compiled. In others, not compiled at all are modules and keys, fields with another rule, the outcome
 of a claim used as a value, a binding that reads itself other than through a
 function, and the primitive `bits.int`. Nor a function nested too deep for the
 compiler, which goes through it on the host's stack: a sum of 1,500 terms written out is.
@@ -118,7 +118,7 @@ being changed. Each function is compiled once for code that meets fields and onc
 - Answered as it was, it goes back as the kernel's own function.
 - **A primitive is a value too**, handed over or written: it is compiled as a function that calls it (`callingOf` in
   `lower.ts`), and goes back as the primitive. The machine refutes a field written on one, and so compiled code refuses it.
-  One that is not compiled, or that performs an effect which may wait, is not called in compiled code.
+  One that is not compiled, or that performs an effect which may wait, is not called in compiled code: the machine goes on from the last place before it.
 - **What a call of one gives does not pile up.** In `fold(f, i - 1, f(acc, i))`, `f` may not need what it is given, so
   its call is put off, and after some thousand turns the host's stack ran out. A function that only does a little work that can
   neither refuse nor go on for long also has `now` (`runtime-js.ts`): it gives its value from arguments that
@@ -253,6 +253,8 @@ time or a step. The whole suite also passed with the limit set to 1 key, so that
 Effects given back (`effects.test.ts`, `EFFECTS.md`): of 39 faults, 25 are caught, five of them by tests added for it. Of the other 14, seven only make the
 compiler refuse a function, or compile one in vain. Seven are safeguards, or change nothing that is told: one is checked a second time, and three are about claims that specializing
 left to wait, for which no program was found. About 900 more programs that write, made at random, agreed with both kernels.
+
+Values that wait (`waits.test.ts`, `EFFECTS.md`): of 30 faults, 14 are caught.
 
 Values given back put off (`off.test.ts`, `EFFECTS.md`): of 23 faults, 18 are caught, five of them by tests added for it. Of the other five, three take away safeguards or change nothing, one is
 checked a second time, and one only makes compiled code be left alone more often. Before that a program made at random found a mistake: a claim that did not name all it rests on. After it

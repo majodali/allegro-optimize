@@ -1,0 +1,232 @@
+// Programs that wait, for a timer or a request (EFFECTS.md, "Values that wait"): compiled code does what stands around a wait, and each effect is
+// asked for once and in the machine's order, whatever goes on meanwhile.
+
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { emitTimed } from "../next/corpus/speed/programs.js";
+import { virtualClock } from "../next/launch/clock.js";
+import { http } from "../next/launch/http.js";
+import { launch } from "../next/launch/launcher.js";
+import { output } from "../next/launch/output.js";
+import { timer } from "../next/launch/timer.js";
+import { shipped } from "../next/prims/index.js";
+import { chance, kernelOf, ran, same, type Variant } from "./support.js";
+
+const HEAD = "capability output\ncapability timer\ncapability http\nsay(n) => output.write(int.text(n))\nw(n, a) => if n == 0 then a else w(n - 1, (a * 7 + n) % 1009)\nspin(n) => if n == 0 then 0 else spin(n - 1)\nask(n) => http.request({method: \"GET\", url: \"https://example.org/\" ++ int.text(n)})\n";
+/** Runs it all ways, on the reference kernel too, and gives how it went. `share`: compiled code is to take at most this share of the machine's steps. */
+async function agree(text: string, share = 1.2, spare = 200) {
+  const r = await same(HEAD + text, spare);
+  const other = await ran(HEAD + text, "reference");
+  // It evaluates on the host's stack, which long recursion does not fit.
+  if (other.did.how.kind !== "limit") assert.deepEqual([other.did.lines, other.did.how.kind, other.did.asked], [r.lines, r.end.kind, r.asked], "the reference kernel");
+  assert.ok(r.share <= share, `${r.share} of the machine's steps:\n${text}`);
+  return r;
+}
+
+test("what is done with a value that waits is compiled", async () => {
+  const long = await agree("say(w(3000, timer.wait(1)))", 0.4);
+  assert.deepEqual(long.asked, ["wait 1"]);
+  await agree("go(i, a) => if i == 0 then a else\n    t = timer.wait(i)\n    go(i - 1, w(100, a + t))\nsay(go(30, 1))", 0.25);
+  await agree("go(i, a) => if a == 5000 then a else if i == 0 then a else\n    t = timer.wait(i)\n    go(i - 1, w(100, a + t))\nsay(go(30, 1))", 0.25);
+  await agree("go(i, a) => if i == 0 then a else\n    r = ask(i)\n    go(i - 1, (a + r.status + w(40, r.status)) % 10007)\nsay(go(20, 1))", 0.5);
+  await agree("go(i) => if i == 0 then 0 else (timer.wait(i) * 3 + w(30, i)) % 1009 + go(i - 1)\nsay(go(40))", 0.4);
+});
+
+test("one that waits now and then is compiled where it does not", async () => {
+  await agree("go(i, a) => if i == 0 then a else\n    t = if i % 100 == 0 then timer.wait(i) else w(5, i)\n    go(i - 1, (a * 7 + t) % 1009)\nsay(go(500, 1))", 0.4);
+  await agree("go(i, a) => if i == 0 then a else\n    t = if i % 40 == 0 then timer.wait(i) else i\n    say(i)\n    go(i - 1, (a * 7 + t) % 1009)\nsay(go(200, 1))", 0.6);
+});
+
+test("what the machine starts, finds or writes while something waits comes where it comes there", async () => {
+  for (const [what, text] of [
+    ["both parts of a sum are started", "f(a, b) => a + b\nsay(f(timer.wait(5) + timer.wait(3), ask(1).status + timer.wait(2)))"],
+    ["and each of a call's", "f(a, b) => w(5, b) - w(5, a)\nsay(f(timer.wait(5), timer.wait(3)))"],
+    ["and each entry of a list compared", "f(a, b) => if a == b then 1 else 2\nsay(f([timer.wait(5), timer.wait(3)], [ask(1).status, 2]))"],
+    ["what follows a line is written before that", "f(a) =>\n  say(w(5, a))\n  say(1)\n  2\nsay(f(timer.wait(4)))"],
+    ["but not what is sequenced", "f(a) =>\n  x <- say(w(5, a))\n  say(1)\n  2\nsay(f(timer.wait(4)))"],
+    ["a claim that waits holds what follows it", "f(a) =>\n  claim(a > 3)\n  say(1)\n  a\nsay(f(timer.wait(4)))\nsay(9)"],
+    ["and is given on as one", "c(a) => claim(a > 3)\nf(a) => a\ng(a) =>\n  f(c(a))\n  say(1)\n  a\nsay(g(timer.wait(4)))\nsay(9)"],
+    ["also as what is needed of a call", "p(a, n) => if n == 0 then a else p(a, n - 1)\ng(a) =>\n  p(claim(a > 3), 4)\n  say(1)\n  a\nsay(g(timer.wait(4)))\nsay(9)"],
+    ["what refuses beside a value that waits refuses at once", "f(a, b) => w(5, a) + 7 / b\nsay(1)\nsay(f(timer.wait(4), 0))\nsay(timer.wait(1))"],
+    ["and after it, where that is needed first", "f(a, b) => if w(5, a) > 3 then 7 / b else 1\nsay(1)\nsay(f(timer.wait(4), 0))\nsay(timer.wait(1))"],
+    ["what refuses after a claim that waits is found ahead", "f(a, b) =>\n  claim(a > 3)\n  7 / b\nsay(1)\nsay(f(timer.wait(4), 0))\nsay(timer.wait(1))"],
+    ["and what is written meanwhile is written", "f(a) => w(50, a) * 2 + a\ntick(n) => if n == 0 then 0 else then(say(timer.wait(1)), tick(n - 1))\ntick(5)\nsay(f(timer.wait(3)))\nsay(f(timer.wait(9)))"],
+    ["a value that waits and is read by two is asked for once", "f(a) => w(9, a)\nx = timer.wait(5) + told(3)\ntold(n) =>\n  say(n)\n  n\nsay(f(x))\nsay(f(x + 1))\nf(x)"],
+    ["effects in what is needed are performed once", "told(x) =>\n  say(x)\n  timer.wait(x)\nf(a, n) => if n == 0 then w(9, a) else f(a, n - 1)\nsay(f(told(3), 5) + f(told(2), 5))"],
+    ["a request that fails is refuted where it is", "f(a) => w(5, a)\nsay(1)\nsay(f(timer.wait(0 - 4)))\nsay(2)"],
+    ["what waits in a list is read out of it", "f(l) => w(9, l[1]) + l[0]\nsay(f([timer.wait(2), timer.wait(3) + 1]))"],
+    ["and in a function handed over", "twice(g, n) => if n == 0 then 0 else g(n) + twice(g, n - 1)\nk(t) => twice((x) => x + w(5, t), 6)\nsay(k(timer.wait(4)))\nsay(twice(timer.wait, 6))"],
+    ["what nothing reads is not waited for", "f(a, b) => w(9, b)\nsay(f(timer.wait(1000), 2))"],
+    ["and what waits for ever is told so", "f(a) => w(9, a) + spin(9)\ninput x\nsay(1)\nsay(f(x))"],
+  ] as const) {
+    try {
+      await agree(text, 1.5);
+    } catch (e) {
+      throw new Error(`${what}: ${(e as Error).message}`, { cause: e });
+    }
+  }
+});
+
+test("a value that waits and was put in a list holds up nothing that the machine starts", async () => {
+  const r = await agree("told(x) =>\n  say(x)\n  x\nf(n, a, b) =>\n  if n <= 0 then told(b) else\n    x1 <- [b, a][0]\n    ((f(n - 1, x1, timer.wait(0)) - told(n)) % 1009)\nsay(f(3, 5, 1))", 1.5);
+  assert.deepEqual(r.lines, ["1", "2", "3", "0", "-6"]);
+});
+
+test("what was put off and performed something goes on after a wait from there, and not from its start", async () => {
+  await agree("via(f, x) => f(x)\nf(n, a, b) =>\n    v = w(9, b)\n    via((x) => x + b, (if 8 > (if v > 8 then 1 else n) then timer.wait(b) else b))\nsay(f(2, 19, 12))", 1.5);
+  const r = await agree("f(n, a, b) =>\n    say(n)\n    x <- [8, timer.wait(3)][1]\n    (if timer.wait(8) < 3 then a else timer.wait(n))\ng(n, a, b) =>\n    v = f(n - 1, n, a)\n    w(11, f(n - 1, a, v))\nsay(g(3, 0, 16))", 1.5);
+  assert.deepEqual([r.lines, r.asked], [["2", "409"], ["wait 3", "wait 8", "wait 2"]]);
+});
+
+test("what is written beside a value that waits comes where the machine writes it", async () => {
+  // `tick` writes at each step of the clock, and so shows when the other lines come.
+  const TICK = "tick(n) => if n == 0 then 0 else then(say(timer.wait(1) + n), tick(n - 1))\n";
+  for (const text of [
+    "t(a) =>\n  x <- say(100)\n  w(5, a)\nf(a, b) => if b == 0 then t(a) else t(a) * 2 + f(a, b - 1)\nsay(f(timer.wait(4), 2) + tick(6))\nsay(f(timer.wait(3), 2))",
+    "t(a, n) =>\n  claim(n > 0)\n  claim(w(5, a) < 0)\n  1\nf(a, b) => t(a, b) * 2 + t(a, b + 1)\nsay(f(timer.wait(4), 2) + tick(6))",
+    "q(c, d) => if d > 2 then c else 1\nj(a) =>\n  claim(a > 3)\n  7\nr = q(timer.wait(5), 5)\ng(a) =>\n  q(j(a), 5)\n  say(1)\n  a\nx <- say(r)\nsay(g(timer.wait(4)) + tick(6))",
+    "told(x) =>\n  say(x)\n  x\npair(a, b) => {a: a, b: [b, a]}\np = pair(told(3) + timer.wait(2), told(4))\nsay(p.a + tick(4))\nsay(p.a + p.b[1])\nsay(p.b[0] + p.b[0])",
+    "go(n) => if n == 0 then 0 else then(say(http.request({method: \"GET\", url: \"https://e.org/\" ++ int.text(timer.wait(n)), body: int.text(timer.wait(n + 1))}).status), go(n - 1))\ngo(3)\ntick(2)",
+  ]) await agree(TICK + text, 1.5);
+});
+
+test("the time for a value made of many that waited grows with their number, and no faster", async () => {
+  // Whether one may wait was once looked for at the far end of the chain they make.
+  const took = async (n: number): Promise<number> => {
+    const from = performance.now();
+    const r = await ran(`${HEAD}one(i) =>\n  t = timer.wait(i)\n  (t * 7 + 3) % 1009\ngo(i, a) => if i == 0 then a else go(i - 1, (one(i) + w(20, a)) % 1009)\nsay(go(${n}, 1))`, "compiled");
+    assert.equal(r.did.lines.length, 1);
+    return performance.now() - from;
+  };
+  await took(300);
+  const [few, many] = [await took(300), await took(2400)];
+  assert.ok(many < 20 * few + 200, `${many} ms, and ${few} ms for an eighth`);
+});
+
+test("the launcher ends where an answer is a fault, and past inputs that stay open", { timeout: 20_000 }, async () => {
+  const under = (text: string) => launch({
+    createKernel: () => kernelOf("machine"),
+    program: emitTimed(`capability output\ncapability timer\ncapability http\nsay(n) => output.write(int.text(n))\n${text}`).program,
+    configuration: { ceiling: ["output", "timer", "http"] },
+    // No answer that can be: a fault of the target.
+    target: { capabilities: [output, timer(virtualClock().clock), http(async () => undefined as never)], primitives: shipped },
+  });
+  const failed = await under("say(http.request({method: \"GET\", url: \"https://e.org/\", headers: []}).status)");
+  assert.equal(failed.end.kind, "fault", JSON.stringify(failed.end));
+  // The answers come among cells that nothing fills yet: none of those may be forgotten.
+  const open = await under("input a\ninput b\nsay(timer.wait(1) + 1)\nsay(a + b + timer.wait(2) + timer.wait(4) + timer.wait(6))");
+  assert.deepEqual([open.lines, open.end.kind], [["2"], "waiting"]);
+  assert.match(JSON.stringify(open.end), /input\(s\) a, b/);
+});
+
+test("the first of two that come is taken", async () => {
+  // What the claim of the line rests on is not compared: the machine names what the one that lost had begun with too.
+  const text = `${HEAD}f(a, b) => first(w(20, a), w(3, b))\nsay(f(timer.wait(9), timer.wait(4)))\nsay(f(timer.wait(4), timer.wait(9)))`;
+  const alone = await ran(text, "machine");
+  assert.equal(alone.did.lines.length, 2);
+  for (const v of ["compiled", "late", "deep", "checking", "stumbling"] satisfies Variant[]) assert.deepEqual((await ran(text, v)).did, alone.did, v);
+});
+
+test("what was put off and waits is gone through once, however long a chain it makes", async () => {
+  // Each time from its start it would take some 20 million turns.
+  const chain = await ran(`${HEAD}go(i, a) => if i == 0 then a else\n    t = timer.wait(i)\n    b = (a * 7 + t) % 1009\n    go(i - 1, (b * 3 + b) % 1009)\nsay(go(400, 1))`, "compiled");
+  assert.ok(chain.steps < 8000, `${chain.steps} steps`);
+  assert.ok(chain.entered!.asked < 4000, `${chain.entered!.asked} calls`);
+});
+
+test("many that wait at once cost each the same", async () => {
+  // The launcher once went through all of them at each answer.
+  const took = async (n: number): Promise<number> => {
+    const from = performance.now();
+    const r = await ran(`${HEAD}one(i) =>\n  x <- say(timer.wait(i))\n  i\ngo(i) => if i == 0 then 0 else\n    one(i)\n    go(i - 1)\ngo(${n})`, "machine");
+    assert.equal(r.did.lines.length, n);
+    return performance.now() - from;
+  };
+  await took(500);
+  const [few, many] = [await took(500), await took(4000)];
+  assert.ok(many < 30 * few + 200, `${many} ms, and ${few} ms for an eighth`);
+});
+
+/** Functions that call one another, `n` falling at each call, which write, wait and ask in every place where that may stand. */
+function waiting(below: (n: number) => number): string {
+  const pick = <X>(xs: readonly X[]): X => xs[below(xs.length)];
+  const names = ["f0", "f1", "f2"];
+  type Vars = readonly string[];
+  const small = (vars: Vars): string => pick([...vars, ...vars, "0", "1", "3", "8"]);
+  const late = (vars: Vars): string => pick([`timer.wait(ms(${small(vars)}))`, `timer.wait(${below(9)})`, `ask(${small(vars)}).status`, `told(${small(vars)})`, `(if ${small(vars)} > ${below(9)} then timer.wait(${below(9)}) else ${small(vars)})`]);
+  const value = (vars: Vars, deep: number): string => {
+    if (deep <= 0) return below(6) === 0 ? late(vars) : small(vars);
+    const e = (): string => value(vars, deep - 1);
+    switch (below(13)) {
+      case 0: return below(3) === 0 ? `(${e()} / ${e()})` : e();
+      case 1: return `(if ${e()} ${pick(["<", ">", "=="])} ${e()} then ${e()} else ${e()})`;
+      case 2: return `w(${3 + below(9)}, ${e()})`;
+      case 3: return `mix(${e()}, ${e()})`;
+      case 4: return `[${e()}, ${e()}][${below(2)}]`;
+      case 5: case 6: return `${pick(names)}(n - 1, ${e()}, ${e()})`;
+      case 7: return late(vars);
+      case 8: return `via(${pick(["ms", "(x) => x + b", "(x) => told(x) + a"])}, ${e()})`;
+      default: return `((${e()} ${pick(["+", "-", "*"])} ${e()}) % 1009)`;
+    }
+  };
+  const body = (): string => {
+    const vars = ["n", "a", "b"];
+    const lines = [`  if n <= 0 then ${pick(["a", "told(b)", "(a + 1) % 1009"])} else`];
+    for (let i = below(5); i > 0; i--) {
+      const how = below(12);
+      if (how < 5) {
+        lines.push(`    v${i} = ${value(vars, 2)}`);
+        vars.push(`v${i}`);
+      } else if (how < 7) {
+        lines.push(`    x${i} <- ${value(vars, 1)}`);
+        vars.push(`x${i}`);
+      } else if (how === 7) lines.push(`    claim(${value(vars, 1)} != ${5003 + below(3)})`);
+      else lines.push(`    say(${value(vars, 1)})`);
+    }
+    lines.push(`    ${value(vars, 2)}`);
+    return lines.join("\n");
+  };
+  return `${HEAD}told(x) =>\n  say(x)\n  x\nms(x) => if x < 0 then (0 - x) % 50 else x % 50\nmix(x, y) => if x > y then x - y else mix(y + 3, x)\nvia(f, x) => f(x)\n${names.map((f) => `${f}(n, a, b) =>\n${body()}`).join("\n")}\n${names.map((f) => `say(${f}(${1 + below(3)}, ${below(20)}, ${below(20)}))`).join("\n")}`;
+}
+const RANDOM = Number(process.env.WAITING ?? 40);
+const SEED = Number(process.env.SEED ?? 20261229);
+for (const part of [0, 1]) test(`programs that wait, made at random, do what they do on both kernels (${part + 1})`, async () => {
+  const below = chance(SEED + part);
+  const ends: Record<string, number> = {};
+  let [lines, asked, done, differ, runs, otherWay] = [0, 0, 0, 0, 0, 0];
+  type Did = { readonly lines: readonly string[]; readonly how: { readonly kind: string }; readonly asked: readonly string[] };
+  const sorted = (did: Did) => [[...did.lines].sort(), did.how.kind, [...did.asked].sort()];
+  for (let i = 0; i < RANDOM; i++) {
+    const text = waiting(below);
+    const alone = await ran(text, "machine", 200_000);
+    // What does not end soon is left out.
+    if (alone.did.how.kind === "limit") continue;
+    try {
+      const other = (await ran(text, "reference")).did;
+      // The two kernels do not write what waits apart from one another in one order always: that is Allegro's (proposals/README.md).
+      // It may find a refutation sooner than the machine, and then writes less.
+      if (alone.did.how.kind === "completed") assert.deepEqual(sorted(other), sorted(alone.did), "reference");
+      for (const v of ["compiled", "late", "deep", "checking", "stumbling"] satisfies Variant[]) {
+        const { did } = await ran(text, v);
+        // Where one answer lets two parts go on that have nothing to do with one another, compiled code may ask for what they wait for in another order. Lines are written in that of one of the kernels.
+        const written = (d: Did) => JSON.stringify([d.lines, d.how]);
+        runs++;
+        if (JSON.stringify(did) !== JSON.stringify(alone.did)) otherWay++;
+        assert.deepEqual([...did.asked].sort(), [...alone.did.asked].sort(), v);
+        if (written(did) !== written(other)) assert.deepEqual([did.lines, did.how], [alone.did.lines, alone.did.how], v);
+      }
+    } catch (e) {
+      if (process.env.ALL === undefined) throw new Error(`program ${i}:\n${text}\n${(e as Error).message}`, { cause: e });
+      console.log(`program ${i}:\n${text}\n${(e as Error).message}`);
+      differ++;
+    }
+    done++;
+    lines += alone.did.lines.length;
+    asked += alone.did.asked.length;
+    ends[alone.did.how.kind] = (ends[alone.did.how.kind] ?? 0) + 1;
+  }
+  console.log(`${done} programs, ${lines} lines, ${asked} waits and requests, ${otherWay} of ${runs} runs in another order than on the machine, ends ${JSON.stringify(ends)}`);
+  assert.equal(differ, 0);
+  assert.ok(otherWay <= runs / 50);
+  assert.ok(done >= RANDOM / 2 && lines >= RANDOM * 2 && asked >= RANDOM);
+});

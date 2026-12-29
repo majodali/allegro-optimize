@@ -47,6 +47,6 @@ machine, `next/kernel/machine.ts` and its parts.
 
 ## To discuss later: lazy arguments, effects and cells
 - **Lazy arguments:** pass a memoized thunk where eager evaluation is not safe.
-- **Effects (done as far as decided; `compile/EFFECTS.md`):** compiled code performs those that answer at once itself (2026-12-29). For the others it runs up to one, and gives back what is left of the body.
-- **Cells:** where compiled code must wait, emit a generator that yields the cell. The machine's frames are already generators, so this may fit; it costs speed, so only for functions that can wait.
+- **Effects (done as far as decided; `compile/EFFECTS.md`):** compiled code performs those that answer at once itself (2026-12-29). For the others (`timer`, `http`) it leaves the wait to the machine, and goes on once the answer is there.
+- **Cells (done another way, 2026-12-29):** compiled code never holds a wait itself. It stops before one, or names the value it waits for, and the machine waits and asks it again (`compile/EFFECTS.md`, "Values that wait").
 - **Also later:** observers, and caching so short programs do not get slower.
