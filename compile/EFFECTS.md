@@ -171,10 +171,71 @@ Whole programs, compiled against the machine, medians of 7 runs (3 for the first
 
 ## Not chosen for now
 
-- **Performing effects in compiled code.** To be looked at again (see "Decided"). It would help where nearly every turn writes. But after the first effect nothing may start again, so
-  integers that grow too large, a refutation, the host's stack running out and arguments that must be asked for would each need a way to go on from the middle.
-  Order against tasks that wait would have to be built a second time.
+- **Performing effects in compiled code.** Looked at again on 2026-12-29: see "Performing effects in compiled code", below. Not decided.
 - **Generators that yield at an effect or a cell** (`PLAN.md`, "Cells"). They have the same trouble, and slow the pure turns too.
+
+## Performing effects in compiled code
+
+**Status, 2026-12-29: a proposal, not agreed, and nothing of it is built.** The user asked for effects to be looked at again.
+
+### What is still slow
+
+Whole programs, 4,000 turns (1,000 in the third row), median of five runs, one computer. Less than 1 is faster.
+
+| Program | Machine | Compiled code | Share |
+|---|---|---|---|
+| each turn only writes | 120 ms | 118 ms | 0.98 |
+| each turn writes, after arithmetic in the body | 252 ms | 259 ms | 1.03 |
+| each turn writes, after 100 steps in a function of its own | 1,882 ms | 49 ms | 0.03 |
+| each entry of a list is handed to a function that writes | 175 ms | 173 ms | 0.99 |
+| a line calls a function that writes at 1 turn in 100 | 161 ms | 172 ms | 1.06 |
+| a function handed over that writes is called at 1 turn in 100 | 46 ms | 53 ms | 1.15 |
+| a line of the body writes at 1 turn in 100 | 136 ms | 10 ms | 0.07 |
+
+### What it could bring
+
+A stand-in written by hand for three programs, which calls the host's own code for the effect, looks at what that gives, counts a claim, and keeps what is left at each effect. Median of seven
+runs. It is a bound, not a forecast: compiled code must also be compiled, and does more at each turn.
+
+| Program | Machine | Compiled code now | Stand-in |
+|---|---|---|---|
+| each turn only writes | 112 ms | 123 ms | 4.5 ms |
+| 10 steps in a function of its own, then a line | 840 ms | 182 ms | 4.1 ms |
+| arithmetic in the body, then a line | 243 ms | 254 ms | 4.2 ms |
+
+The time is the machine's way to each effect, some 30 µs a turn, and not the writing.
+
+### How nothing would be done twice
+
+What stood against it was that after an effect nothing may start again. But compiled code can already say what is left of a body (`Remaining`). So:
+
+1. **At each effect it keeps what is left after it**: that part of the body, and the values it reads.
+2. **Where it must give up later**, for a refutation, an integer too large, the stack, the budget, or an argument that must be asked for, it answers with the last part kept, and not with nothing.
+   The machine goes on from there. Only pure work since the last effect is done again.
+3. **Claims and steps up to an effect are told for good there**, and those after it are dropped with what is given up.
+
+**Tried** on the machine as it is: a stand-in performs 1, 6 or 11 effects of a loop of 20, then stops and gives back the call that is left. Lines and ends were the machine's in all 12 runs: where the loop went on to its end,
+divided by zero later, had a claim that fails later, and stood in a `then`. Claims were not compared.
+
+### What it would cover
+
+- **An effect as a line of a body, or as its value**, in a loop that then calls itself. Also through a function that performs last of all, as `say(n) => output.write(int.text(n))`, which may perform only sometimes,
+  and, as a second step, through one that is handed over.
+- **Left to the machine, as now:** an effect inside a value (`1 + told(n)`), as what is left is then in the middle of several calls. And wherever the machine is not to perform now: while it is observed or
+  paused, in an attempt, and while it works something out ahead.
+- **An effect that is answered later** (`timer`, `http`) is known only once it is performed. The machine must then go on with the answer that is to come, in what is left. Not tried.
+
+### What it costs
+
+- **A new kind of mistake.** Today a mistake here loses time. Then one could write a line twice, or lose it. Every effect would have to be compared one by one, with giving up tried after each.
+- **The kernel's hook grows** by one entry, by which the machine performs an effect for compiled code and says what it rests on. Order stays simple: no other task runs while compiled code does.
+- **Who gains:** programs that write, or call the host, at most turns of a long loop. `m4` gains nothing.
+
+### Steps, if it is agreed
+
+1. An effect as a line or as the value, called directly or through a function that performs last, and answered at once. Giving up after each effect is tried in the tests on purpose.
+2. A function handed over that performs.
+3. Effects answered later, if they are wanted: in a loop that waits, the waiting is what takes the time.
 
 ## Steps
 

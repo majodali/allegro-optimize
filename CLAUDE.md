@@ -63,7 +63,7 @@ works it out again, whether compiled code or the machine asks (same file, "Who w
 
 **Proposed next, not yet agreed:**
 
-Nothing at present. All steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
+Compiled code that performs effects itself, where they are a line of a body: `compile/EFFECTS.md`, "Performing effects in compiled code" (2026-12-29). Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
 
 **Open:**
 
