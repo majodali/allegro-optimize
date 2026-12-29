@@ -64,7 +64,7 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
 3. **A function whose call comes to nothing is left alone for a while:** for 1 call, then 2, 4 and so on, until one is
    answered. Before, it was left for good after three.
 4. **Where the host's stack ran out, for no longer than a sixteenth of the steps that fitted.** Each call the machine goes on to make needs
-   less of the stack, so one of the next fits, and answers all the rest at once.
+   less of the stack, so one of the next fits, and answers all the rest at once. Since 2026-12-29 this is only for calls too deep for code for deep recursion too (`README.md`, "Deep recursion").
 5. **A pause holds for calls already open.** In a deep recursion thousands of calls wait for an argument when the first of
    them comes to nothing. They are not started again.
 6. **A call starts again only while that pays:** while the steps done for nothing in it are no more than 200, and 8 times those of its last start. An endless
@@ -192,7 +192,7 @@ with the same counts, outcomes and reasons as the machine. The tests compare the
 4. **Done:** a measured policy for when to enter, including short programs.
 5. **Done** with each step (`README.md`, under what is checked): checks: planted faults for the new parts, and `m4` with claims compared.
 
-Not included: deep recursion (typed letters and squares), effects performed or cells awaited in compiled code, compiling
+Not included: effects performed or cells awaited in compiled code, compiling
 specialized functions during a run, and Wasm.
 
 ## Decided by the user, 2026-12-23

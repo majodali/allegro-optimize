@@ -24,7 +24,8 @@ else c.reason;                       // why it stays on the machine
 
 1. On JavaScript numbers. Each integer operation checks that its answer is held exactly.
 2. Where one is not, again on BigInt, wrapped to 64 bits.
-3. Where the function refuses, or the host's stack runs out, on the machine, whose answer stands.
+3. Where the host's stack runs out, again as code for deep recursion (below).
+4. Where the function refuses, on the machine, whose answer stands.
 
 ## What is evaluated when
 
@@ -65,10 +66,39 @@ else c.reason;                       // why it stays on the machine
   another has been added there already. One put in place of another copies the entries, and is charged for it as on the machine.
 - Reading an entry by name takes about 10 ns from a table, and 5 from a small one. Each place that reads a name remembers where it was.
 
+## Deep recursion
+
+The host's stack is about 1 MB, which takes some 10,000 calls. A call that does not fit runs again (2026-12-29), as code that is compiled only then:
+
+- **A second text of the same functions, made of generators.** Each yields the calls it makes, and what is put off that it needs. `drive` in
+  `runtime-js.ts` works those out in turn, and keeps what waits in a list. Functions that neither call themselves nor read anything that
+  may be put off, nor call one that does, stay as they are.
+- **It counts the same steps**, and the claims and values are the same. What was done until the stack ran out is done twice, and counted so.
+- **The two kinds of code may call each other.** What is put off has both forms, and so has a function as a value.
+- **An answer may go deeper than the stack too**, as a list does: what stands inside is then given back first (`given` in `index.ts`).
+
+It is slower than plain code, by about 15 times where calls do nothing else, and much faster than the machine:
+
+| Whole programs | Machine | Compiled code, before | Now |
+|---|---|---|---|
+| a sum 30,000 calls deep | 365 ms | 280 to 320 ms | 11 ms |
+| a sum 900,000 calls deep | 16.8 s, 3.3 GB | | 0.43 s, 0.27 GB |
+| a fold from the right, 20,000 | 397 ms | 755 ms | 70 ms |
+| 20,000 deep, with a small `fib` at each | 2,391 ms | 383 ms | 40 ms |
+| typed squares, 4,096 | 464 to 597 ms | 384 ms | 84 ms |
+| typed letters, 16,384 | 1,112 to 1,271 ms | 1,186 ms | 434 ms |
+
+It is not always the quickest way. In `fold(add(k), n, 0)` what `add(k)` gives is not at hand, so calls of it pile up. Before, the machine made one call, which worked it out, and
+plain code did the rest: 0.03 to 0.05 of the machine's time. Now all of it runs as code for deep recursion: 0.12 to 0.16. To leave the first such call to the machine would do the same to
+recursion that gives back structures, which then takes as long as on the machine.
+
+Not covered: a list that goes back to the machine with its tail put off, and is then gone through by another function, as in
+`len(mk(20000))` where nothing compiled calls both. The machine works out one tail at a time, and `len` starts again for each until it is left alone: 0.9 to 1.1 of the machine's time.
+The same holds for a structure whose entries read the one before. It does not depend on how deep it goes.
+
 ## Left to the machine
 
-- **Deep recursion.** The host's stack is about 1 MB. `spell` over 4,096 letters does not fit. On the variant `compiled`
-  the machine makes the first calls, and compiled code answers one that does fit.
+- **More than 2,000,000 calls waiting for others** (`DEEPEST` in `runtime-js.ts`). The machine takes about 3.7 KB for each, and so has no room for them either.
 - **What refuses**, so that the machine gives the reason.
 - **A part of a text that is not whole bytes**, and an answer that holds a function made in compiled code that carries a field, or that cannot be given back as written.
   A function that was handed over goes back as itself.
@@ -111,6 +141,8 @@ being changed. Each function is compiled once for code that meets fields and onc
   | makes a structure | 0.81 | 0.02 to 0.03 |
   | calls another function, or two put together, `f(g(x))` | 0.66 to 0.67 | 0.02 to 0.04 |
   | folds itself, three turns each time | 0.36 | 0.36 to 0.44 |
+
+  Since code for deep recursion (below) the last takes 0.15, and a function made by a call that is handed over as it is written, as `fold(add(k), ..)` or two put together, takes 0.12 to 0.16 and not 0.03 to 0.05.
 
   3,000 functions made and handed over take 5 ms, and took 80 to 105.
 
@@ -232,6 +264,10 @@ machine, the same words stand in several scopes with other values, so a function
 
 Loops with a structure as their state (`state.test.ts`): of 14 faults, 12 are caught, two of them by tests added for it. The other two take away a limit that saves time, and a check that is made again when the structure is taken. 480 random loops agreed,
 and 240 programs of the two random tests above.
+
+Deep recursion (`deep.test.ts`): 17 kinds of recursion, each 3,000 to 14,000 calls deep, and answers as deep. Besides that, `same` in `support.ts` runs every program of the tests as code for deep
+recursion from the start, and so does a test of the corpus. Of 16 faults 12 are caught, five of them as they run without end. Of the others one works a value out twice, one takes the
+stack where a list would do for values in fields, and two are safeguards. 440 random programs with other seeds agreed, and 120 that write.
 
 Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added for it. The other three only cost time. 320 random folds agreed, and 400 programs of the three random tests above.
 Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel, Allegro's own among them, works a refuted value out again for each that reads it:

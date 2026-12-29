@@ -33,7 +33,7 @@ machine, `next/kernel/machine.ts` and its parts.
 2. **Numbers (done; details in `compile/README.md`):** integers, floats, comparisons, `if`, calls and block bindings evaluated where needed. The loop runs about 3,000x faster. A host calls compiled code; the machine does not yet.
 3. **Data (done; details in `compile/README.md`):** texts, structures, symbols, claims and functions as values. What may not be needed is put off in a memoized thunk.
    - The parser runs 337x faster as written and 278x specialized, so specializing first does not pay there. Compiling it takes about 5 ms as written; specializing and compiling takes about 135 ms.
-   - Typed squares needs specializing to fit the host's stack. Typed letters does not fit either way, and stays on the machine.
+   - Typed squares needs specializing to fit the host's stack. Typed letters does not fit either way. Since 2026-12-29 both run as code for deep recursion where they do not fit (`compile/README.md`, "Deep recursion").
    - Found: `specialize` may lose a refutation (`survey/refusal.ts`), in Allegro too.
 4. **Check (done; details in `compile/README.md`):** answers agree with the machine and the reference kernel on both programs, the corpus and random programs.
    - Corpus `m1` to `m3`: 244 of the 314 functions called are compiled. The other 70 perform or order effects, use a claim's outcome as a value, or hold a private key.

@@ -12,7 +12,7 @@ checked, `survey/README.md` for what `specialize` leaves, and `UPSTREAM.md` for 
 Node 22, after `npm ci`.
 
 - `npm run typecheck`
-- `npm test`: the whole suite, about 40 s
+- `npm test`: the whole suite, about 2 minutes on four cores
 - `bash compile/m4.sh [Allegro path or URL]`: the check on the standard language's programs (`m4`), about
   35 s, and 3 minutes the first time, for records it then keeps in `dist/`. It clones Allegro at the pinned
   commit (from GitHub if no path is given) and only reads it.
@@ -42,9 +42,9 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 174 of 174 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 179 of 179 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
-the outermost calls, and 1.3 to 4 times where recursion is too deep for the host's stack. Where it can only answer small
+the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
 
 Claims are counted there as on the machine, and a budget of steps ends compiled code too. The tests compare both.
@@ -61,11 +61,13 @@ What compiled code has put off, and nothing has read, goes back put off, for the
 
 **Proposed next, not yet agreed:**
 
-1. Later: deep recursion, and the Wasm decision (step 5 of the plan).
+1. What compiled code gave back put off, and the machine then needs, worked out by compiled code again and not one layer at a time by the machine.
+2. Later: the Wasm decision (step 5 of the plan).
 
 **Open:**
 
-- A fold inside a fold, handed a function made in compiled code, still piles up: 0.36 to 0.44 of the machine's time, where others take 0.03 (`compile/README.md`, "Functions handed over").
+- A list given back with its tail put off, and gone through by another function, as `len(mk(20000))`, takes 0.9 to 1.1 of the machine's time (`compile/README.md`, "Deep recursion").
+- A function made by a call, and handed over as written, as `fold(add(k), n, 0)`, still piles up, and so does a fold inside a fold: 0.12 to 0.16 of the machine's time, where others take 0.03. The first took 0.03 to 0.05 before code for deep recursion (`compile/README.md`, "Deep recursion").
 - Every kernel, Allegro's own among them, works a refuted value out again for each that reads it, which may take exponentially many steps. Not reported to Allegro yet.
 - A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
 - Programs with fields have no timing. Figures from two computers do not compare.
@@ -85,6 +87,7 @@ What compiled code has put off, and nothing has read, goes back put off, for the
   throwaway script and is not kept. Run an unfaulted copy beside them, and end the whole process group of a run
   that is stopped: test processes left behind slowed the rest until everything timed out, and so looked caught.
 - `createLate()` (`compile/support.ts`) begins calls on the machine and takes them over soon. The tests use both.
+- `createDeep()` (`compile/support.ts`) runs every call as code for deep recursion from the start. A change to `emit-js.ts` must hold for both kinds of code, and `same` tries both.
 - `createCompiling(0)` compiles every function at its first call. The tests use it, to try the hand-over in as many places
   as may be; the default waits (`compile/enter.ts`).
 - Do not print a corpus argument in full: some are endless streams.

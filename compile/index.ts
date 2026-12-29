@@ -1,7 +1,7 @@
 // Compiles a function of the kernel to JavaScript, and calls it.
 //
 // The function is run on JavaScript numbers first; where an integer leaves what they hold
-// exactly, again on BigInt; and where it refuses, or the host's stack runs out, on the
+// exactly, again on BigInt; where the host's stack runs out, again as generators; and where it refuses, on the
 // machine, whose answer then stands. Running it again is right because it is pure.
 //
 // `compile` is for a host, `entry` for the machine (enter.ts). A host is answered with every entry of a
@@ -95,7 +95,7 @@ export const HANDED = "what it was handed is not compiled: ";
 
 interface Carried { readonly value: unknown; readonly name: Sym; readonly held: unknown; readonly rest: Carried | undefined; from: V | undefined }
 
-interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** For one made in compiled code: itself as written, with what it reads. */ readonly left?: () => unknown; /** What it was compiled to, where it was handed over. */ made?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
+interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** For one made in compiled code: itself as written, with what it reads. */ readonly left?: () => unknown; /** What gives the generator of a call, in code for deep recursion. */ deep?: (...args: unknown[]) => unknown; /** What it was compiled to, where it was handed over, and for deep recursion. */ made?: Made; madeDeep?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
 /** The keys of a table, which others may share: its own are the first of them. */
 interface Keys { readonly names: string[]; readonly keys: Sym[] }
 /** The runtime (runtime-js.ts): the classes values are held in, and what reads them. */
@@ -108,6 +108,8 @@ interface Runtime {
   readonly List: new (items: unknown[]) => { readonly items: unknown[]; readonly length: number };
   readonly Code: new (code: (...args: unknown[]) => unknown, arity: number) => CodeValue;
   readonly F: (x: unknown) => unknown;
+  readonly atOnce: (code: CodeValue["code"]) => NonNullable<CodeValue["deep"]>;
+  readonly WAITING: { n: number };
   /** A Carrying holds the fields written before its own in `rest`. */
   readonly Carrying: new () => Carried;
   readonly carry: (x: unknown, name: Sym, held: unknown) => Carried;
@@ -129,6 +131,8 @@ interface World {
   readonly runtimes: Partial<Record<Mode, Runtime>>;
   /** Where the machine calls compiled code: what it lends, and how many functions handed over were compiled of each as written. */
   lent?: Lent;
+  /** True where every call is to run as code for deep recursion from the start (`startDeep`). */
+  deep?: boolean;
   readonly instances: WeakMap<Fn, number>;
   /** What the instances of a function made in a body are compiled as (instances.ts), by the function as written. */
   readonly shapes: WeakMap<Fn, { readonly shape: Shape; readonly versions: (fields: boolean) => Version | string }>;
@@ -164,6 +168,8 @@ interface Made extends Runtime {
   readonly mode: Mode;
   /** True where the code may meet fields. */
   readonly fields: boolean;
+  /** True for code for deep recursion. */
+  readonly deep: boolean;
   readonly run: (...args: unknown[]) => unknown;
   /** The first function as a value. */
   readonly value: CodeValue;
@@ -224,14 +230,14 @@ class Reads {
 }
 /** A structure as compiled code holds it, kept with the kernel's: made once, with the entries read in it so far. */
 interface Kept { readonly x: object; readonly reads: Reads }
-const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0): Made => {
+const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0, deep = false): Made => {
   const rt = runtimeOf(w, mode);
-  const { text, symbols, sources, lefts } = emitJs(funcs, mode, w.symbols, w.claims, last);
+  const { text, symbols, sources, lefts } = emitJs(funcs, mode, w.symbols, w.claims, last, deep);
   const counting = w.lent !== undefined;
   const always = new Reads(false, counting);
   for (const r of funcs[0].rests) always.rests.add(r as Rest);
   const asked = (i: number): unknown => taken(funcs[i].asked as V, "any", made, always);
-  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave }), world: w, mode, fields: funcs[0].fields, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
+  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave }), world: w, mode, fields: funcs[0].fields, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
   return made;
 };
 
@@ -254,11 +260,14 @@ function handedOver(f: Fn | Prim | KernelPrim, made: Made): CodeValue {
     };
     const it: CodeValue = (c = at[mode] = new made.Code((...args: unknown[]): unknown => compiled().code(...args), fn.params.length));
     it.now = (...args) => compiled().now?.(...args);
+    it.deep = (...args) => (it.deep = deepOf(compiledFor(fn, made, it, true), made))(...args);
     it.from = f;
   }
   return c;
 }
-function compiledFor(fn: Fn, made: Made, it: CodeValue): Pick<CodeValue, "code" | "now"> {
+/** What gives the generator of a call, also for one that needs none. */
+const deepOf = ({ code, deep }: Pick<CodeValue, "code" | "deep">, made: Made): NonNullable<CodeValue["deep"]> => deep ?? made.atOnce(code);
+function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<CodeValue, "code" | "now" | "deep"> {
   const leaving = (why: unknown) => ({ code: (): never => { throw why; } });
   const { lent, instances } = made.world;
   if (lent !== undefined) {
@@ -271,10 +280,9 @@ function compiledFor(fn: Fn, made: Made, it: CodeValue): Pick<CodeValue, "code" 
       const version = shared.versions(made.fields);
       if (typeof version === "string") return leaving(new NotHanded(version));
       if (version.funcs[0].fields && !made.fields) return leaving(CARRIES);
-      it.made = version.in(made.mode);
+      const at = (it[deep ? "madeDeep" : "made"] = version.in(made.mode, deep));
       // Its own values are read once for all calls, as the entries of a structure are.
-      const reads = (it.reads = new Reads(true, true));
-      const at = it.made;
+      const reads = (it.reads ??= new Reads(true, true));
       return at.closed(...shared.own.map((v) => waiting(v, at, reads)));
     }
     instances.set(written, n + 1);
@@ -288,8 +296,7 @@ function compiledFor(fn: Fn, made: Made, it: CodeValue): Pick<CodeValue, "code" 
   }
   // It meets fields, and what calls it may not: that is compiled again, for fields, and calls it again.
   if (funcs[0].fields && !made.fields) return leaving(CARRIES);
-  it.made = make(made.world, funcs, made.mode);
-  return it.made.value;
+  return (it[deep ? "madeDeep" : "made"] = make(made.world, funcs, made.mode, 0, deep)).value;
 }
 
 /**
@@ -529,7 +536,7 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[] }
+interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[]; /** In code for deep recursion: the structures already given back in this answer. */ readonly had?: Map<unknown, Value> }
 /** Makes the scopes that are still to be made, and gives the answer. */
 const finished = <T>(to: Asked, x: T): T => {
   for (let next = to.todo?.pop(); next !== undefined; next = to.todo?.pop()) next();
@@ -604,8 +611,36 @@ function scopeOf(to: Asked, { left, values }: Leave, made: Made): ScopeV {
     return rests.length === 0 || (v instanceof Lazy && !v.done) || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
   })) as ScopeV;
 }
-/** What compiled code answers, as a value of the kernel. */
+/** What compiled code answers, as a value of the kernel. Structures may stand in each other deeper than the host's stack goes: then those inside are given first. */
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
+  const { had } = to;
+  if (had === undefined || !(x instanceof made.Structure || x instanceof made.Carrying)) return givenNew(to, x, kind, made);
+  const waits: unknown[] = [x];
+  const met = new Set<unknown>();
+  while (waits.length > 0) {
+    const s = waits.at(-1);
+    if (met.has(s) || had.has(s)) {
+      waits.pop();
+      if (!had.has(s)) had.set(s, givenNew(to, s, kind, made));
+    } else {
+      met.add(s);
+      waits.push(...within(to, s, made));
+    }
+  }
+  return had.get(x) as Value;
+}
+/** The structures in one that are given back as made here. */
+function within(to: Asked, s: unknown, made: Made): unknown[] {
+  if ((to.structure !== undefined || made.fields) && (s as { from?: V }).from !== undefined) return [];
+  const all: unknown[] = s instanceof made.Carrying ? [s.value] : s instanceof made.List || s instanceof made.Table ? s.items.slice(0, s.length) : ((s as { names: string[] }).names).map((name) => (s as Record<string, unknown>)[name]);
+  for (let c = s instanceof made.Carrying ? (s as Carried) : undefined; c !== undefined; c = c.rest) all.push(c.held);
+  return all.map((e) => {
+    if (!(e instanceof made.Thunk)) return e;
+    const { from, v } = e as { from?: V; v?: unknown };
+    return to.structure !== undefined ? (from !== undefined ? undefined : v) : from !== undefined && made.fields ? undefined : made.F(e);
+  }).filter((e) => e instanceof made.Structure || e instanceof made.Carrying);
+}
+function givenNew(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   const { k, structure } = to;
   if (x instanceof made.Code) return (x.from ?? functionGiven(to, x, made)) as unknown as Value;
   const from = (structure !== undefined || made.fields) && typeof x === "object" ? (x as { from?: Value }).from : undefined;
@@ -644,16 +679,16 @@ function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   return k.bits(bytes);
 }
 
-/** The functions compiled: for values that carry no fields, or for any. A string is why they are not. `in`: for a way of holding an integer. */
-interface Version { readonly funcs: readonly Func[]; readonly in: (mode: Mode) => Made }
+/** The functions compiled: for values that carry no fields, or for any. A string is why they are not. `in`: for a way of holding an integer, and for deep recursion or not. */
+interface Version { readonly funcs: readonly Func[]; readonly in: (mode: Mode, deep: boolean) => Made }
 /** Each version, compiled when first asked for. `last`: how many parameters at the end are what an instance has of its own. `leaving`: as `lower` has it. */
 const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0, leaving = false): ((fields: boolean) => Version | string) => {
   const all = new Map<boolean, Version | string>();
   const compiled = (fields: boolean): Version | string => {
     try {
       const funcs = lower(w.k, fn, fields, handed, w.lent !== undefined, leaving && (w.lent?.waits ?? false));
-      const made: Partial<Record<Mode, Made>> = { numbers: make(w, funcs, "numbers", last) };
-      return { funcs, in: (mode) => (made[mode] ??= make(w, funcs, mode, last)) };
+      const made: Partial<Record<Mode | `${Mode} deep`, Made>> = { numbers: make(w, funcs, "numbers", last) };
+      return { funcs, in: (mode, deep) => (made[deep ? `${mode} deep` as const : mode] ??= make(w, funcs, mode, last, deep)) };
     } catch (e) {
       if (e instanceof Unsupported) return e.message;
       // The compiler goes through a function on the host's stack, which it may not fit.
@@ -679,10 +714,12 @@ type Outcome<T> = { readonly value: T; readonly by: Mode; readonly steps: number
  */
 function answered<T>(w: World, versions: (fields: boolean) => Version | string, steps: number, run: (made: Made, funcs: readonly Func[]) => T): Outcome<T> {
   let version = versions(false);
+  let deep = w.deep ?? false;
   for (let mode: Mode = "numbers"; ; ) {
     if (typeof version === "string") return { why: version };
     try {
-      const made = version.in(mode);
+      const made = version.in(mode, deep);
+      made.WAITING.n = 0;
       // What an earlier run came to that was not answered is nothing's.
       w.tally.clear();
       w.off = false;
@@ -704,8 +741,11 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
       else if (e === PUT_OFF) return { why: "its answer has an entry put off" };
       else if (e instanceof NotWorkedOut) return { needs: e.value };
       else if (e instanceof NotHanded) return { why: HANDED + e.why };
-      // The host's stack ran out: the machine keeps a stack of its own.
-      else if (e instanceof RangeError) return { why: TOO_DEEP };
+      // The host's stack ran out: then as code that keeps a list of its own, and after that on the machine, which does so too.
+      else if (e instanceof RangeError) {
+        if (deep) return { why: TOO_DEEP };
+        deep = true;
+      }
       else throw e;
     }
   }
@@ -725,6 +765,7 @@ function restsOf(made: Made): readonly Rest[] | undefined {
     for (const r of now.rests) rests.add(r);
     for (const f of now.functions) {
       if (f.made !== undefined) met.add(f.made.always);
+      if (f.madeDeep !== undefined) met.add(f.madeDeep.always);
       if (f.reads !== undefined) met.add(f.reads);
     }
   }
@@ -754,6 +795,10 @@ function told(w: World, lent: Lent, made: Made): boolean {
   return true;
 }
 
+/** For tests: compiled code of this kernel is not tried on the host's stack first. */
+export const startDeep = (k: Kernel): void => {
+  worldOf(k).deep = true;
+};
 /** Code compiled for this kernel from now on is called by its machine. */
 export const lend = (k: Kernel, lent: Lent): void => {
   worldOf(k).lent = lent;
@@ -773,7 +818,7 @@ export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: re
   const codeIn = (m: Made): CodeValue["code"] => (shared === undefined ? m.value : m.closed(...shared.own.map((v) => waiting(v, m, m.reads)))).code;
   // The machine has counted the call itself, so entering the function is free.
   return (args, steps) => answered(w, versions, steps + 1, (m) => {
-    const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [] };
+    const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [], had: m.deep ? new Map() : undefined };
     let x: unknown;
     try {
       x = codeIn(m)(...args.map((a) => waiting(a, m, m.reads)));
@@ -798,7 +843,7 @@ export function compile(k: Kernel, f: Value): Compiled | NotCompiled {
 
   const call = (args: readonly Value[], limits?: Limits): Answer => {
     const r: Outcome<Value> = args.length !== params.length ? { why: "the number of arguments" }
-      : answered(w, versions, limits?.steps ?? Infinity, (m, funcs) => given({ k }, m.run(...args.map((a, i) => taken(a as unknown as V, funcs[0].params[i], m, m.reads))), funcs[0].result, m));
+      : answered(w, versions, limits?.steps ?? Infinity, (m, funcs) => given({ k, had: m.deep ? new Map() : undefined }, m.run(...args.map((a, i) => taken(a as unknown as V, funcs[0].params[i], m, m.reads))), funcs[0].result, m));
     if ("value" in r) return { value: r.value, refuted: false, ended: "complete", by: r.by };
     if ("spent" in r) return { value: k.expression(f, [...args]), refuted: false, ended: "limit", by: r.by };
     const on = k.evaluate(k.expression(f, [...args]), limits);

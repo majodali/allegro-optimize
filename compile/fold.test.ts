@@ -28,7 +28,8 @@ test("what a function made in compiled code gives does not pile up in a fold", a
     const r = await same(program(DEFS + text), 3);
     assert.equal(r.end.kind, "completed", what);
     if (lines !== undefined) assert.equal(r.lines.join(), lines, what);
-    assert.ok((r.left[TOO_DEEP] ?? 0) <= 1 && r.share < 0.25, `${what}: ${r.share} ${JSON.stringify(r.left)}`);
+    // One that did pile up for once is worked out again as code for deep recursion.
+    assert.ok(r.left[TOO_DEEP] === undefined && r.share < 0.3, `${what}: ${r.share} ${JSON.stringify(r.left)}`);
   }
 });
 

@@ -11,6 +11,8 @@
 export type Mode = "numbers" | "bigint";
 /** A structure with more keys than this is held as a Table. */
 export const MANY = 16;
+/** So many calls may wait for others in code for deep recursion: more than the machine has room for. After that the call is the machine's. */
+export const DEEPEST = 2_000_000;
 
 const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
@@ -25,17 +27,61 @@ function T(n) {
 }
 
 // What is evaluated when first needed. \`from\`: what the kernel handed over, where it did; \`looked\`: whether that was at hand was asked.
-class Thunk { constructor(f) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; } }
+// \`d\`: in code for deep recursion, a generator function that does what \`f\` does.
+class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.d = d; } }
 function force(t) {
-  if (t.v === undefined) { t.v = t.f(); t.f = null; }
+  if (t.v === undefined) { t.v = t.f(); t.f = null; t.d = undefined; }
   return t.v;
 }
 function F(x) { return x instanceof Thunk ? force(x) : x; }
 
+// Code for deep recursion is made of generators, which yield each call, and each value put off that they need, to be
+// worked out here. So what waits is kept in a list, and not on the host's stack.
+const WAITING = { n: 0 };
+function drive(cur) {
+  const waits = [], before = WAITING.n;
+  let v, filling;
+  for (;;) {
+    const r = cur.next(v);
+    if (r.done) {
+      v = r.value;
+      if (filling !== undefined) { filling.v = v; filling.f = null; filling.d = undefined; }
+      if (waits.length === 0) return v;
+      filling = waits.pop();
+      cur = waits.pop();
+      WAITING.n--;
+    } else {
+      if (++WAITING.n > ${DEEPEST}) { WAITING.n = before; throw new RangeError("too many calls wait"); }
+      waits.push(cur, filling);
+      v = undefined;
+      if (r.value instanceof Thunk) { filling = r.value; cur = filling.d(); } else { filling = undefined; cur = r.value; }
+    }
+  }
+}
+// A value, or what is to be yielded for it.
+function open(x) { return x instanceof Thunk ? x.v !== undefined ? x.v : x.d !== undefined ? x : force(x) : x; }
+function put_off(d, left) { return new Thunk((w) => w ? left() : drive(d()), d); }
+// What is yielded for a call of a function that is a value.
+function called(f, arity) { return f instanceof Code && f.arity === arity ? f.deep ?? atOnce(f.code) : R(); }
+function atOnce(code) { return (...args) => ({ next: () => ({ done: true, value: code(...args) }) }); }
+function spreadDeep(f, l) {
+  if (!(l instanceof Structure)) R();
+  const args = l instanceof List ? l.items.slice(0, l.length) : [];
+  return called(f, args.length)(...args);
+}
+function entryOpen(o, k) {
+  if (!(o instanceof Structure)) R();
+  const at = k instanceof Sym ? 0 : typeof k === "number" || typeof k === "bigint" ? Number(k) : -1;
+  if (at < 0 || k instanceof Sym && !properties.has(k)) R();
+  const v = k instanceof Sym ? entryIn(o, properties.get(k)) : o instanceof List || o instanceof Table ? at < o.length ? o.items[at] : undefined : o[o.names[at]];
+  return v === undefined ? R() : open(v);
+}
+
 class Float { constructor(x) { this.x = x; } }
 // \`now\`, where it has one, gives its value from arguments that are at hand, and undefined where that takes more than
 // a little work. An argument that is not at hand is undefined. It takes them without the fields it does not look at.
-class Code { constructor(code, arity, now, left) { this.code = code; this.arity = arity; this.now = now; this.left = left; } }
+// \`deep\`: what gives a generator for a call, in code for deep recursion.
+class Code { constructor(code, arity, now, left, deep) { this.code = code; this.arity = arity; this.now = now; this.left = left; this.deep = deep; } }
 function code(f, arity) { return f instanceof Code && f.arity === arity ? f.code : R(); }
 
 // A structure with keys has a property for each, and their names in order. A list has its items: the
@@ -307,6 +353,7 @@ function heldAt(x, name) {
   for (let c = x instanceof Carrying ? x : undefined; c !== undefined; c = c.rest) if (c.name === name) return c.held;
   return undefined;
 }
+function heldOpen(x, name) { return name instanceof Sym ? open(heldAt(x, name)) : R(); }
 function heldIn(x, name) { return name instanceof Sym ? F(heldAt(x, name)) : R(); }
 // A field written again keeps its place among the others.
 function again(x, name, held) { return x.name === name ? new Carrying(x.value, name, held, x.rest) : new Carrying(x.value, x.name, x.held, again(x.rest, name, held)); }

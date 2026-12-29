@@ -84,13 +84,16 @@ test("a function nested too deep for the compiler is refused with the reason", (
   assert.equal(reason(`export f(x) => x${" + 1".repeat(1_500)}\n`), "it is nested too deep");
 });
 
-test("a recursion too deep for the host's stack is answered by the machine", () => {
+test("a recursion too deep for the host's stack is answered too, up to a limit", () => {
   const s = subject("down(n) => if n <= 0 then 0 else 1 + down(n - 1)\nexport depth(n) => down(n)\n");
   const c = s.compiled("depth");
   assert.equal(s.same("depth", c, [100n]), "numbers");
   const a = c.call([value(s.k, 60_000n)], STEPS);
-  assert.equal(a.by, "machine");
+  assert.equal(a.by, "numbers");
   assert.equal(shown(s.k, a.value, a.refuted), shown(s.k, value(s.k, 60_000n), false));
+  // With more steps than the limit has room for, and too few for the machine to go on for long.
+  const b = c.call([value(s.k, 2_000_100n)], { steps: 2_100_000 });
+  assert.deepEqual([b.by, b.ended], ["machine", "limit"]);
 });
 
 test("an argument of another kind, or too many of them, is the machine's to answer", () => {

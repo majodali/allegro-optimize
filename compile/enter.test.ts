@@ -29,9 +29,9 @@ test("the speed programs are answered by compiled code, and no work is done twic
   const halving = await same(withSizes(typed, { squares: 1, letters: 1, halving: 1024 }));
   assert.ok(halving.share < 0.35);
   assert.deepEqual(Object.keys(halving.left), ["an argument it needs may perform an effect or wait"]);
-  // Too deep for the host's stack: the machine makes the first calls, and compiled code answers one of those after.
+  // Too deep for the host's stack: what was done until then is done again as code for deep recursion.
   const squares = await same(withSizes(typed, { squares: 2048, letters: 1, halving: 1 }));
-  assert.ok(squares.left["the host's stack ran out"] <= 40 && squares.share < 0.5, `${squares.share}`);
+  assert.ok(squares.left["the host's stack ran out"] === undefined && squares.share < 0.5, `${squares.share}`);
 });
 
 /** True, but compiled code handles only whole bytes, and so leaves a call that needs it to the machine: a call that comes to nothing. */

@@ -11,7 +11,7 @@ import { shipped } from "../next/prims/index.js";
 import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
 import { createCompiling, enteredBy } from "./enter.js";
-import { compile, type Compiled } from "./index.js";
+import { compile, startDeep, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
 
@@ -152,10 +152,20 @@ export function specialize(k: Kernel, f: Value, steps = 20_000n): Value | undefi
 /** Calls begin on the machine here, and compiled code takes over what is open once a few more were made. */
 export const createLate = (): Kernel => createCompiling(1, 0, 5);
 
+/** Compiled code is made for deep recursion here from the start, and not only where the host's stack ran out. */
+export const createDeep = (): Kernel => {
+  const k = createCompiling(0);
+  startDeep(k);
+  return k;
+};
+
 /** A text in the kernels, and a function of it compiled. */
 export function subject(text: string) {
   const [k, ref] = [createKernelOf("machine"), createKernelOf("reference")];
   const callings = [createCompiling(0), createLate()].map((calling) => ({ calling, inside: exported(calling, text) }));
+  const deep = createKernelOf("machine");
+  startDeep(deep);
+  const deeper = exported(deep, text);
   const [here, there] = [exported(k, text), exported(ref, text)];
   const compiled = (name: string): Compiled => {
     const c = compile(k, here.get(name)!);
@@ -169,6 +179,12 @@ export function subject(text: string) {
     const at = `${name}(${args.map((x) => (typeof x === "object" ? "{...}" : Object.is(x, -0) ? "-0" : String(x))).join(", ")}) by ${a.by}`;
     assert.equal(shown(k, a.value, a.refuted), want, `${at}, against the machine`);
     // What `specialize` made is this kernel's own; the function as written may refuse where that answers.
+    if (f === here.get(name)) {
+      const d = compile(deep, deeper.get(name)!);
+      assert.ok(d.ok);
+      const b = d.call(args.map((x) => value(deep, x)), STEPS);
+      assert.equal(shown(deep, b.value, b.refuted), want, `${at}, for deep recursion`);
+    }
     if (f === here.get(name)) for (const { calling, inside } of callings) {
       const called = claimsOf(calling, () => evaluated(calling, inside.get(name)!, args));
       assert.equal(called.is, want, `${at}: the machine calling compiled code against the machine`);
@@ -198,8 +214,8 @@ export const chance = (seed: number) => (n: number): number => {
 };
 
 /** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-export type Variant = "machine" | "reference" | "compiled" | "late";
-export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : createKernelOf(variant));
+export type Variant = "machine" | "reference" | "compiled" | "late" | "deep";
+export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : createKernelOf(variant));
 
 export async function ran(text: string, variant: Variant, budget?: number) {
   let k: Kernel | undefined;
@@ -222,6 +238,9 @@ export async function same(text: string, spare = 0) {
   const late = await ran(text, "late", alone.steps + spare);
   assert.deepEqual(late.did, alone.did);
   assert.deepEqual(claimsDiffer(alone.claims, late.claims), []);
+  const deep = await ran(text, "deep", alone.steps + spare);
+  assert.deepEqual(deep.did, alone.did, "for deep recursion");
+  assert.deepEqual(claimsDiffer(alone.claims, deep.claims), [], "for deep recursion");
   return { ...calling.entered!, takenOver: late.entered!.takenOver, entered: calling.entered!, claims: alone.claims, lines: alone.did.lines, end: alone.did.how, share: calling.steps / alone.steps };
 }
 export const program = (text: string): string => `capability output\n${text}\n`;

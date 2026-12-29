@@ -99,7 +99,8 @@ class Shared {
   readonly earlyOf = new Map<Func, () => string | undefined>();
   readonly used = new Set<number>();
   readonly lefts: Left[] = [];
-  constructor(readonly symbols: Symbols, readonly claims: Symbols) {}
+  /** `deep`: the functions that are generators, in code for deep recursion. */
+  constructor(readonly symbols: Symbols, readonly claims: Symbols, readonly deep?: ReadonlySet<Func>) {}
   left(l: Left): number {
     return this.lefts.push(l) - 1;
   }
@@ -127,6 +128,7 @@ class Shared {
         `let in${i}, at${i} = -1;`,
         `function tabled${i}(o) { if (!(o instanceof Table)) R(); if (o.shape !== in${i}) { at${i} = o.shape.places.get("$${i}") ?? -1; in${i} = at${i} < 0 ? undefined : o.shape; } return at${i} >= 0 && at${i} < o.length ? forced(o.items, at${i}) : R(); }`,
         `function get${i}(o) { let v = o.$${i}; if (v === undefined) return tabled${i}(o); if (v instanceof Thunk) o.$${i} = v = force(v); return v; }`,
+        ...(this.deep === undefined ? [] : [`function open${i}(o) { const v = o.$${i}; return v === undefined ? entryOpen(o, k${this.symbol(this.symbols.all[i])}) : open(v); }`]),
         `function seen${i}(o) { return o === undefined ? undefined : seen(entryIn(o, "$${i}")); }`,
       ].join("\n")),
     ].join("\n");
@@ -137,21 +139,36 @@ class Shared {
  * A function as a value: whoever calls it hands over values of any kind, or what evaluates them. `left`: itself as written, for the machine.
  * `near`: what it reads of the functions around it, where that is at hand. Whether it has something to work out early is told where it is compiled.
  */
-function codeOf(f: Func, captured: readonly string[], now?: string, left?: string, near?: readonly string[]): string {
-  const { own, args } = entered(f);
+function codeOf(f: Func, captured: readonly string[], now?: string, left?: string, near?: readonly string[], deep?: ReadonlySet<Func>): string {
+  const { own, args } = entered(f, deep);
   const given = own.map((_, i) => `a${i}`);
   const early = near !== undefined ? `n${f.id} && ((${given.join(", ")}) => n${f.id}(${[...given, ...near].join(", ")}))` : now !== undefined ? `(${given.join(", ")}) => ${now}` : undefined;
-  return `new Code((${own.join(", ")}) => ${as(`f${f.id}(${[...args, ...captured].join(", ")})`, f.result, "any")}, ${f.arity}${early === undefined ? (left === undefined ? "" : ", undefined") : `, ${early}`}${left === undefined ? "" : `, () => ${left}`})`;
+  const { code, by } = calling(f, own, [...args, ...captured], deep);
+  return `new Code(${code}, ${f.arity}${early === undefined ? (left === undefined && by === undefined ? "" : ", undefined") : `, ${early}`}${left === undefined ? (by === undefined ? "" : ", undefined") : `, () => ${left}`}${by === undefined ? "" : `, ${by}`})`;
+}
+/** What calls a function that is a value, and, in code for deep recursion, what gives the generator of a call. */
+function calling(f: Func, own: readonly string[], args: readonly string[], deep?: ReadonlySet<Func>): { readonly code: string; readonly by?: string } {
+  const call = `f${f.id}(${args.join(", ")})`;
+  const waits = args.some((a) => a.includes("yield"));
+  if (!deep?.has(f) && !waits) return { code: `(${own.join(", ")}) => ${as(call, f.result, "any")}` };
+  const by = f.result === "any" && !waits ? `(${own.join(", ")}) => ${call}` : `function* (${own.join(", ")}) { return ${as(deep?.has(f) ? `(yield ${call})` : call, f.result, "any")}; }`;
+  return { code: `(${own.join(", ")}) => drive((${by})(${own.join(", ")}))`, by };
 }
 /** The same for a function that is given its last parameters, so many, when it is made a value. */
-function closedOver(f: Func, last: number, now?: string): string {
-  const { own, args } = entered(f);
+function closedOver(f: Func, last: number, now?: string, deep?: ReadonlySet<Func>): string {
+  const { own, args } = entered(f, deep);
   const arity = f.arity - last;
-  return `(${own.slice(arity).join(", ")}) => new Code((${own.slice(0, arity).join(", ")}) => ${as(`f${f.id}(${args.join(", ")})`, f.result, "any")}, ${arity}${now === undefined || last === 0 ? "" : `, (${own.slice(0, arity).map((_, i) => `a${i}`).join(", ")}) => { ${own.slice(arity).map((e, i) => `const a${arity + i} = seen(${e});`).join(" ")} return ${now}; }`})`;
+  const { code, by } = calling(f, own.slice(0, arity), args, deep);
+  return `(${own.slice(arity).join(", ")}) => new Code(${code}, ${arity}${now === undefined || last === 0 ? (by === undefined ? "" : ", undefined") : `, (${own.slice(0, arity).map((_, i) => `a${i}`).join(", ")}) => { ${own.slice(arity).map((e, i) => `const a${arity + i} = seen(${e});`).join(" ")} return ${now}; }`}${by === undefined ? "" : `, undefined, ${by}`})`;
 }
-function entered(f: Func): { readonly own: readonly string[]; readonly args: readonly string[] } {
+/** Code for deep recursion that needs a value which may be put off. `open`: gives that value, or what is to be yielded for it. */
+const awaited = (open: string): string => `((q = ${open}) instanceof Thunk ? (yield q) : q)`;
+function entered(f: Func, deep?: ReadonlySet<Func>): { readonly own: readonly string[]; readonly args: readonly string[] } {
   const own = Array.from({ length: f.arity }, (_, i) => `e${i}`);
-  const args = own.map((e, i) => (f.lazy.has(i) ? e : as(f.params[i] !== "any" && f.carries.has(i) ? `U(F(${e}))` : `F(${e})`, "any", f.params[i])));
+  const args = own.map((e, i) => {
+    const x = deep === undefined ? `F(${e})` : awaited(`open(${e})`);
+    return f.lazy.has(i) ? e : as(f.params[i] !== "any" && f.carries.has(i) ? `U(${x})` : x, "any", f.params[i]);
+  });
   return { own, args };
 }
 
@@ -171,6 +188,9 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   const later = new Map<Binding, string>();
   let [loops, closes] = [false, false];
 
+  /** True in code for deep recursion, and there what a call of this function gives, or what a value put off gives. */
+  const deep = shared.deep !== undefined;
+  const result = (callee: Func, call: string): string => (shared.deep?.has(callee) ? `(yield ${call})` : call);
   const giving = (n: Node): Kind | "word" | undefined => givesOf(n, f);
 
   /** Code of a value without the fields it may carry. */
@@ -191,10 +211,10 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         const args = n.args.map((a) => put(a, held)).join(", ");
         return to(n.keys === undefined ? `new List([${args}])` : `new ${shared.shape(n.keys)}(${args})`, "any");
       }
-      case "param": return to(f.lazy.has(n.index) ? `(p${n.index} = F(p${n.index}))` : `p${n.index}`, f.params[n.index]);
+      case "param": return to(f.lazy.has(n.index) ? `(p${n.index} = ${deep ? awaited(`open(p${n.index})`) : `F(p${n.index})`})` : `p${n.index}`, f.params[n.index]);
       case "bound": {
         variables.add(n.binding);
-        return to(held.has(n.binding) ? `v${n.binding.id}` : `${asked(n.binding)}()`, n.binding.kind);
+        return to(held.has(n.binding) ? `v${n.binding.id}` : askedFor(n.binding), n.binding.kind);
       }
       case "prim": {
         const [takes, gives] = PRIMITIVES[n.name];
@@ -218,9 +238,9 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         if (key.op === "symbol") {
           const i = shared.symbol(key.symbol);
           shared.read.add(i);
-          return to(`get${i}(${bare(o, held)})`, "any");
+          return to(deep ? awaited(`open${i}(${bare(o, held)})`) : `get${i}(${bare(o, held)})`, "any");
         }
-        return to(`get(${bare(o, held)}, ${bare(key, held)})`, "any");
+        return to(deep ? awaited(`entryOpen(${bare(o, held)}, ${bare(key, held)})`) : `get(${bare(o, held)}, ${bare(key, held)})`, "any");
       }
       case "count": return to(mode === "numbers" ? `count(${bare(n.args[0], held)})` : `BigInt(count(${bare(n.args[0], held)}))`, "int");
       case "kind": return to(`kind(${bare(n.args[0], held)})`, "any");
@@ -233,13 +253,13 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
         const [code, field] = [expr(x, "any", held), `k${shared.symbol(n.field)}`];
         return to(plain ? `new Carrying(${code}, ${field}, ${put(e, held)}, undefined)` : `carry(${code}, ${field}, ${put(e, held)})`, "any");
       }
-      case "carried": return to(`((q = heldIn(${expr(n.args[0], "any", held)}, ${expr(n.args[1], "any", held)})) !== undefined ? q : ${expr(n.args[2], "any", held)})`, "any");
+      case "carried": return to(`((q = ${deep ? "heldOpen" : "heldIn"}(${expr(n.args[0], "any", held)}, ${expr(n.args[1], "any", held)})) !== undefined ? ${deep ? "q instanceof Thunk ? (yield q) : q" : "q"} : ${expr(n.args[2], "any", held)})`, "any");
       case "if": return `(${expr(n.args[0], "bool", held)} ? ${expr(n.args[1], want, held)} : ${expr(n.args[2], want, held)})`;
       case "claim": return `(${expr(n.args[0], "bool", held)} ? ${counted(n.site, (t) => `(${t}, ${expr(n.args[1], want, held)})`) ?? expr(n.args[1], want, held)} : R())`;
       case "after": return `(${expr(n.args[0], "any", held)}, ${expr(n.args[1], want, held)})`;
-      case "call": return to(`f${n.callee.id}(${n.args.map((a, i) => handed(n.callee, i, a, held)).join(", ")})`, n.callee.result);
-      case "apply": return to(`code(${bare(n.args[0], held)}, ${n.args.length - 1})(${n.args.slice(1).map((a) => put(a, held)).join(", ")})`, "any");
-      case "spread": return to(`spread(${bare(n.args[0], held)}, ${bare(n.args[1], held)})`, "any");
+      case "call": return to(result(n.callee, `f${n.callee.id}(${n.args.map((a, i) => handed(n.callee, i, a, held)).join(", ")})`), n.callee.result);
+      case "apply": return to(`${deep ? "(yield called" : "code"}(${bare(n.args[0], held)}, ${n.args.length - 1})(${n.args.slice(1).map((a) => put(a, held)).join(", ")})${deep ? ")" : ""}`, "any");
+      case "spread": return to(`${deep ? "(yield spreadDeep" : "spread"}(${bare(n.args[0], held)}, ${bare(n.args[1], held)})${deep ? ")" : ""}`, "any");
       case "let": return expr(n.body, want, held);
       case "refuse": return "R()";
       case "rest": throw new Error("what is left stands inside something");
@@ -248,12 +268,12 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   /** A function as a value. What it reads of this one is read when it is called. */
   const made = (n: Extract<Node, { op: "function" }>, captured: readonly string[], held: Held): string => {
     closes = true;
-    return codeOf(n.func, captured, undefined, f.leftOf === undefined ? undefined : leftBy(n, held), n.args.map((a) => near(a, held)));
+    return codeOf(n.func, captured, undefined, f.leftOf === undefined ? undefined : leftBy(n, held), n.args.map((a) => near(a, held)), shared.deep);
   };
   /** What a function made here reads, where it is at hand when that is called. A name may have been worked out by then. */
   const near = (a: Node, held: Held): string => {
     // A name that holds a function gives it at once. It may be the one made here, so its name is asked, and not what it is.
-    if (a.op === "bound" && harmless(a, f)) return expr(a, "any", held);
+    if (a.op === "bound" && harmless(a, f)) return held.has(a.binding) ? expr(a, "any", held) : `${asked(a.binding)}()`;
     const at = ready(a, held, { left: 24, near: true }) ?? "undefined";
     if (a.op !== "bound" || held.has(a.binding)) return at;
     variables.add(a.binding);
@@ -271,10 +291,13 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     let off: string;
     if (n.op === "bound") {
       const b = (variables.add(n.binding), asked(n.binding));
-      off = n.binding.kind !== "float" ? `new Thunk(${b})` : `new Thunk((w) => w ? ${b} : ${expr(n, "any", held)})`;
+      const value = expr(n, "any", held);
+      if (value.includes("yield")) off = n.binding.kind !== "float" ? `new Thunk(${b}, d${n.binding.id})` : `put_off(function* () { return ${value}; }, () => ${b})`;
+      else off = n.binding.kind !== "float" ? `new Thunk(${b})` : `new Thunk((w) => w ? ${b} : ${value})`;
     } else {
       const evaluated = expr(n, "any", held);
-      off = f.leftOf === undefined ? `new Thunk(() => ${evaluated})` : `new Thunk((w) => w ? ${leftBy(n, held)} : ${evaluated})`;
+      if (evaluated.includes("yield")) off = `put_off(function* () { return ${evaluated}; }${f.leftOf === undefined ? "" : `, () => ${leftBy(n, held)}`})`;
+      else off = f.leftOf === undefined ? `new Thunk(() => ${evaluated})` : `new Thunk((w) => w ? ${leftBy(n, held)} : ${evaluated})`;
     }
     return at === undefined ? off : `((q = ${at}) !== undefined ? q : ${off})`;
   };
@@ -384,10 +407,21 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       later.set(b, "");
       closes = true;
       begun.add(b);
-      later.set(b, `    const b${b.id} = (${f.leftOf === undefined ? "" : "w"}) => {\n${f.leftOf === undefined ? "" : `      if (w) return v${b.id} !== undefined ? ${as(`v${b.id}`, b.kind, "any")} : ${leftBy(b.value, NONE)};\n`}      if (v${b.id} !== undefined) return v${b.id};\n${run(b.value, NONE, "      ", b)}      return v${b.id};\n    };\n`);
+      const [value, left] = [run(b.value, NONE, "      ", b), f.leftOf === undefined ? "" : `if (w) return v${b.id} !== undefined ? ${as(`v${b.id}`, b.kind, "any")} : ${leftBy(b.value, NONE)}; `];
+      if (value.includes("yield")) {
+        waiting.add(b);
+        later.set(b, `    const d${b.id} = function* () {\n      if (v${b.id} !== undefined) return v${b.id};\n${value}      return v${b.id};\n    };\n    const b${b.id} = (w) => { ${left}return v${b.id} !== undefined ? v${b.id} : drive(d${b.id}()); };\n`);
+      } else later.set(b, `    const b${b.id} = (${f.leftOf === undefined ? "" : "w"}) => {\n${f.leftOf === undefined ? "" : `      ${left}\n`}      if (v${b.id} !== undefined) return v${b.id};\n${value}      return v${b.id};\n    };\n`);
     }
     return `b${b.id}`;
   };
+  const waiting = new Set<Binding>();
+  /** The value of such a binding. While its function is made, whether that waits is not known yet: then it does where it may. */
+  const askedFor = (b: Binding): string => {
+    const by = asked(b);
+    return deep && (waiting.has(b) || (later.get(b) === "" && mayWait(b))) ? `(yield d${b.id}())` : `${by}()`;
+  };
+  const mayWait = (b: Binding): boolean => [b, ...reads(b)].some((x) => waits(x.value, f, shared.deep as ReadonlySet<Func>));
   /** The bindings a binding's value reads, and what those read. */
   const reads = (b: Binding): ReadonlySet<Binding> => {
     const known = reading.get(b);
@@ -456,12 +490,13 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   const now = f.asValue && f.captures.length === 0 ? early() : undefined;
   if (now !== undefined) nows.set(f, now);
   if (f.asValue && f.captures.length > 0) shared.early.add(f);
+  const whole = shared.deep?.has(f) ? `drive(f${f.id}())` : `f${f.id}()`;
   // Where something evaluated later reads the parameters, each turn has its own.
   const own = loops && closes;
   const names = f.params.map((_, i) => i);
   return [
     `// ${f.name.replace(/[^\w. ()-]/g, "?")}`,
-    `function f${f.id}(${names.map((i) => (own ? `a${i}` : `p${i}`)).join(", ")}) {`,
+    `function${shared.deep?.has(f) ? "*" : ""} f${f.id}(${names.map((i) => (own ? `a${i}` : `p${i}`)).join(", ")}) {`,
     // A step for each call and each turn. A constant is no call.
     `  ${loops ? "L: for (;;) " : ""}{${f.constant ? "" : " if (--FUEL.n < 0) FUEL.more();"}`,
     ...(own && names.length > 0 ? [`    let ${names.map((i) => `p${i} = a${i}`).join(", ")};`] : []),
@@ -469,11 +504,45 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     [...later.values()].join("") + body.replaceAll("\0", own ? "a" : "p") + "  }",
     "}",
     ...(f.asked !== undefined ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = asked(${f.id})); }`]
-      : f.each ? [`let c${f.id};\nfunction h${f.id}() { return f${f.id}(); }`]
-      : f.constant ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = ${f.source !== undefined ? `from(f${f.id}(), sources[${f.id}])` : `f${f.id}()`}); }`]
+      : f.each ? [`let c${f.id};\nfunction h${f.id}() { return ${whole}; }`]
+      : f.constant ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = ${f.source !== undefined ? `from(${whole}, sources[${f.id}])` : whole}); }`]
       : []),
-    ...(f.asValue && f.captures.length === 0 ? [`const m${f.id} = ${codeOf(f, [], now, f.itself && `new Leave(lefts[${shared.left(f.itself)}], [])`)};`] : []),
+    ...(f.asValue && f.captures.length === 0 ? [`const m${f.id} = ${codeOf(f, [], now, f.itself && `new Leave(lefts[${shared.left(f.itself)}], [])`, undefined, shared.deep)};`] : []),
   ].join("\n");
+}
+
+/** True where an expression may wait for a call or for a value put off, apart from what the names it reads stand for. */
+function waits(n: Node, f: Func, deep: ReadonlySet<Func>): boolean {
+  return n.op === "get" || n.op === "carried" || n.op === "apply" || n.op === "spread" || (n.op === "param" && f.lazy.has(n.index)) || (n.op === "call" && deep.has(n.callee)) || partsOf(n).some((x) => waits(x, f, deep));
+}
+/** The functions that are generators in code for deep recursion: those that may wait for a value put off, or call themselves, and those that call such a one. */
+function deepOf(funcs: readonly Func[]): ReadonlySet<Func> {
+  const deep = new Set<Func>();
+  const calls = new Map<Func, ReadonlySet<Func>>();
+  for (const f of funcs) {
+    const [to, met] = [new Set<Func>(), new Set<Binding>()];
+    const walk = (n: Node): void => {
+      if (n.op === "call") to.add(n.callee);
+      if (n.op === "get" || n.op === "carried" || n.op === "apply" || n.op === "spread" || (n.op === "param" && f.lazy.has(n.index))) deep.add(f);
+      if (n.op === "bound" && !met.has(n.binding)) {
+        met.add(n.binding);
+        walk(n.binding.value);
+      }
+      partsOf(n).forEach(walk);
+    };
+    walk(f.body);
+    calls.set(f, to);
+  }
+  for (const f of funcs) {
+    const all = new Set(calls.get(f));
+    for (const g of all) calls.get(g)?.forEach((h) => all.add(h));
+    if (all.has(f)) deep.add(f);
+  }
+  for (let size = -1; size !== deep.size; ) {
+    size = deep.size;
+    for (const f of funcs) if ([...calls.get(f) as ReadonlySet<Func>].some((g) => deep.has(g))) deep.add(f);
+  }
+  return deep;
 }
 
 export interface Emitted {
@@ -487,9 +556,9 @@ export interface Emitted {
   /** HOST.lefts: the parts left to the machine. HOST.Leave is thrown with one, and the values it reads. */
   readonly lefts: readonly Left[];
 }
-/** `symbols` and `claims`: how those already compiled on the same runtime number them. `last`: how many parameters `closed` takes. */
-export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols(), claims = new Symbols(), last = 0): Emitted {
-  const shared = new Shared(symbols, claims);
+/** `forDeep`: made of generators, so that recursion takes no room on the host's stack. It is slower. `symbols` and `claims`: how those already compiled on the same runtime number them. `last`: how many parameters `closed` takes. */
+export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols(), claims = new Symbols(), last = 0, forDeep = false): Emitted {
+  const shared = new Shared(symbols, claims, forDeep ? deepOf(funcs) : undefined);
   const nows = new Map<Func, string>();
   const text = funcs.map((f) => func(f, mode, shared, nows)).join("\n");
   // What is worked out early may itself call others so, which are met on the way.
@@ -501,5 +570,5 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
   }()].join("");
   const now = nows.get(funcs[0]);
   const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave } = HOST;\nlet q;\n`;
-  return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: f0, value: ${codeOf(funcs[0], [], now)}, closed: ${closedOver(funcs[0], last, now)} };\n` };
+  return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: ${shared.deep?.has(funcs[0]) ? "(...args) => drive(f0(...args))" : "f0"}, value: ${codeOf(funcs[0], [], now, undefined, undefined, shared.deep)}, closed: ${closedOver(funcs[0], last, now, shared.deep)} };\n` };
 }
