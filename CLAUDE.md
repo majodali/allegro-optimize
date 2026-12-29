@@ -5,7 +5,7 @@ faster by compiling Allegretto functions, specialized or as written, to JavaScri
 later only where that pays.
 
 Read `PLAN.md` for the decisions and steps, `compile/README.md` for how the compiler works and what is
-checked, `survey/README.md` for what `specialize` leaves, and `UPSTREAM.md` for what is copied.
+checked, `survey/README.md` for what `specialize` leaves, `UPSTREAM.md` for what is copied, and `proposals/README.md` for what is proposed to Allegro.
 
 ## Commands
 
@@ -63,13 +63,13 @@ works it out again, whether compiled code or the machine asks (same file, "Who w
 
 **Proposed next, not yet agreed:**
 
-Nothing at present. All steps of `PLAN.md` are done or decided.
+Nothing at present. All steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
 
 **Open:**
 
 - A loop whose first state is what a call gives still piles up its sums: about 0.8 of the machine's time (`compile/EFFECTS.md`, the table of loops with a structure as their state).
 - A function made by a call, and handed over as written, as `fold(add(k), n, 0)`, still piles up, and so does a fold inside a fold: 0.12 to 0.16 of the machine's time, where others take 0.03. The first took 0.03 to 0.05 before code for deep recursion (`compile/README.md`, "Deep recursion").
-- Every kernel, Allegro's own among them, works a refuted value out again for each that reads it, which may take exponentially many steps. Not reported to Allegro yet.
+- Every kernel, Allegro's own among them, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. `proposals/README.md` (1) has programs that show it, and a patch for Allegro. The copy here is not mended.
 - A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter

@@ -1,0 +1,163 @@
+diff --git a/next/kernel/kernel-evaluation.test.ts b/next/kernel/kernel-evaluation.test.ts
+index 60e53072..173af6f4 100644
+--- a/next/kernel/kernel-evaluation.test.ts
++++ b/next/kernel/kernel-evaluation.test.ts
+@@ -377,6 +377,27 @@ test("after a refuted statement the rest is evaluated ahead: a further refutatio
+   assert.deepEqual(one.claims.map((c) => c.refuted), [1], "one refutation, one record");
+ });
+ 
++// Looking ahead, a call of a function being opened stays a call, so a value that rests on one is not known.
++// It is worked out once all the same, and not again for each that reads it.
++test("looking ahead, a value that rests on a call left a call is not worked out again by each that reads it", () => {
++  const looked = (cell: boolean, n: number) => {
++    const { k, add, isZero, call, kp } = setup();
++    const [f, x] = [k.symbol("t.f"), k.param("x")];
++    const names = Array.from({ length: n + 1 }, (_, i) => k.symbol(`t.x${i}`));
++    // f(x) = x + 1; x0 = f(0); x1 = x0 + x0; and so on. Then a claim that is refuted or waits, and f of the last.
++    const sums = names.map((name, i): [Value, Value] => [name, i === 0 ? call(f, byte(k, 0)) : call(add, names[i - 1], names[i - 1])]);
++    const claim = call(kp("claim"), call(isZero, cell ? k.cell() : byte(k, 1)));
++    return k.evaluate(within(k, [[f, k.composedFunction([x], call(add, x, byte(k, 1)))], ...sums], call(kp("then"), claim, call(f, names[n]))), { steps: 5000 });
++  };
++  for (const cell of [false, true]) {
++    const [short, long] = [looked(cell, 10), looked(cell, 20)];
++    assert.equal(long.refuted, !cell);
++    assert.equal("cutShort" in long, false);
++    assert.equal(long.ended, "complete");
++    assert.ok(long.steps <= 2 * short.steps, `${long.steps} steps for twenty sums, and ${short.steps} for ten`);
++  }
++});
++
+ // A refutation outranks a limit: looking ahead may use every step
+ // that is left, the refutation stands all the same, and the result says it was cut short.
+ test("a refutation outranks a limit: the steps may run out while looking for more, and the refutation stands", () => {
+diff --git a/next/kernel/machine-evaluation.ts b/next/kernel/machine-evaluation.ts
+index 197cdaba..55f54e6f 100644
+--- a/next/kernel/machine-evaluation.ts
++++ b/next/kernel/machine-evaluation.ts
+@@ -127,6 +127,25 @@ export function makeEvaluation(m: MachineState) {
+     for (let o = m.opened; o !== undefined; o = o.up) if (o.fn === fn) return true;
+     return false;
+   };
++  /**
++   * True for a value that looking over it again would find nothing new in. Since it was last looked over no value
++   * came to be known and no function was opened, and none was being opened then that is not being opened now: a call
++   * left then is left now.
++   */
++  const lookedOver = (v: Lazy): boolean => {
++    const last = m.lookedOver?.get(v);
++    if (last === undefined || last.moved !== m.moved) return false;
++    for (let o = last.opened; o !== undefined && o !== m.opened; o = o.up) if (!isOpening(o.fn)) return false;
++    return true;
++  };
++  /**
++   * Evaluating ahead, a call of a function being opened is left a call, and a value that rests on one is not known.
++   * From here on such values are noted. Without that each that reads one would work it out again: twice as often for
++   * each `x = y + y` on the way to it.
++   */
++  const lookOver = (): void => {
++    if (m.programs === undefined && m.reaching === undefined) m.lookedOver ??= new Map();
++  };
+   /**
+    * The conditions not decided that a call of a function being opened is measured against. Specializing, that
+    * is the count there was when the function was last opened, in the same body: a call of itself met under no
+@@ -500,8 +519,9 @@ export function makeEvaluation(m: MachineState) {
+    * The cells it meets are noted for the frame that holds what was evaluated.
+    */
+   const aheadOf = (e: V, scope: ScopeV, ctl: Ctl): V => {
+-    const [before, seenBefore] = [m.ahead, m.seenAhead];
++    const [before, seenBefore, lookedBefore] = [m.ahead, m.seenAhead, m.lookedOver];
+     m.ahead = true;
++    lookOver();
+     const met = (m.seenAhead = new Set<CellV>());
+     const waitingBefore = new Map(waitingAt);
+     try {
+@@ -509,6 +529,7 @@ export function makeEvaluation(m: MachineState) {
+     } finally {
+       m.ahead = before;
+       m.seenAhead = seenBefore;
++      m.lookedOver = lookedBefore;
+       ctl.cells = [...met];
+       // A claim in what is held waits, and is counted so. The count is taken back when
+       // what is held is evaluated in earnest, where the claim is counted as it comes out.
+@@ -734,6 +755,10 @@ export function makeEvaluation(m: MachineState) {
+           return fit.value.done ? fit.value.value : fit.value;
+         }
+       }
++      if (lookedOver(v)) {
++        v.rests.forEach(rest);
++        return v;
++      }
+       return framed(lazyGen(v), { lazy: v, pass: true });
+     }
+     if (v instanceof Struct) {
+@@ -784,6 +809,7 @@ export function makeEvaluation(m: MachineState) {
+   };
+   const lazyGen = function* (v: Lazy): Gen {
+     v.busy = true;
++    const movedBefore = m.moved;
+     const mine = new Map<string, Rest>();
+     let r: V;
+     // A value of the program, worked out while a function is specialized: what is made meanwhile is the program's.
+@@ -859,11 +885,15 @@ export function makeEvaluation(m: MachineState) {
+     if (r instanceof Refuted && p !== undefined && !counted) refutedAs(r, written, v.scope);
+     if (r instanceof Refuted || known(r)) {
+       v.done = true;
++      m.moved++;
+       // In a run, a value that is known lets go of the scope of the call it was written in: a loop of a
+       // million turns would otherwise keep a million scopes, each held by the argument of the next.
+       if (p === undefined && !m.ahead && v.scope.params !== undefined) v.scope = NO_SCOPE;
+     }
+-    else m.finals?.add(v);
++    else {
++      m.finals?.add(v);
++      m.lookedOver?.set(v, { opened: m.opened, moved: movedBefore });
++    }
+     // What waited for this value in other tasks goes on.
+     if (waitersOf.has(v)) tk.woke(v, r);
+     return v.done ? r : v; // Not done, it still waits. It stays one thing, so whatever is left in it is done once.
+@@ -1212,7 +1242,7 @@ export function makeEvaluation(m: MachineState) {
+         // The frame that waits for the body says which call it keeps open, for a host that asks what is open.
+         return body instanceof Call ? framed(afterGen(body, end), { open: { fn, call: v, given, inner, site: scope } }) : end(body);
+       };
+-      if (!leftAsCall) m.reaching?.opened.add(fn);
++      if (!leftAsCall) (m.reaching?.opened.add(fn), m.moved++);
+       // The body is evaluated from `run`, in place of this call: a function that calls itself
+       // as the value of its body goes round with no frame kept for each turn.
+       // In a run the arguments are put in nowhere: a parameter is looked up when it is evaluated.
+@@ -1778,8 +1808,9 @@ export function makeEvaluation(m: MachineState) {
+    * where the steps run out while looking, the looking stops and the refutation stands.
+    */
+   const lookAheadGen = function* (rest: V, scope: ScopeV, refutation: V): Gen {
+-    const before = m.ahead;
++    const [before, lookedBefore] = [m.ahead, m.lookedOver];
+     m.ahead = true;
++    lookOver();
+     try {
+       const s = evaluate(rest, scope);
+       if (s instanceof Call) yield s;
+@@ -1788,6 +1819,7 @@ export function makeEvaluation(m: MachineState) {
+       m.cut = true;
+     } finally {
+       m.ahead = before;
++      m.lookedOver = lookedBefore;
+     }
+     return refutation;
+   };
+diff --git a/next/kernel/machine-state.ts b/next/kernel/machine-state.ts
+index 0e9d3aef..e5bdb010 100644
+--- a/next/kernel/machine-state.ts
++++ b/next/kernel/machine-state.ts
+@@ -330,6 +330,13 @@ export const makeState = () => {
+     unsure: 0,
+     reaching: undefined as Reaching | undefined,
+     opened: undefined as Opened | undefined,
++    /**
++     * While what is written after a refutation, or after a claim that waits, is looked over: the values that were worked out and are
++     * still not known, each with the functions being opened then, and how much had moved on when that began. See `lookedOver`.
++     */
++    lookedOver: undefined as Map<Lazy, { readonly opened: Opened | undefined; readonly moved: number }> | undefined,
++    /** How often a value came to be known or a function was opened: where neither happened, looking again finds nothing. */
++    moved: 0,
+     /** The sequences whose first part is being evaluated now, outermost first. */
+     groups: [] as MGroup[],
+     /** True while a call into the kernel is running: only then is laying out a joined value charged. */

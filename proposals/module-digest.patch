@@ -1,0 +1,96 @@
+diff --git a/next/kernel/core.test.ts b/next/kernel/core.test.ts
+index 330c9a60..4c6c76e0 100644
+--- a/next/kernel/core.test.ts
++++ b/next/kernel/core.test.ts
+@@ -186,3 +186,31 @@ test("an expression put off is held as written: evaluated it is not tied, and re
+   assert.equal(other.value, other.written);
+   assert.equal(ties, 1);
+ });
++
++// ---- The digest of a module is kept ------------------------------------------
++
++/** The kernel's claim of a value, and a function that holds the claim and a part. */
++const claimed = (core: ReturnType<typeof createCore>, part: V): { f: Fn; claim: Expr } => {
++  const claim = new Expr(core.kernelPrims.get("claim") as V, [number(1)]);
++  return { claim, f: new Fn([new Param("x")], new Struct([[null, claim], [null, part]])) };
++};
++
++test("a module is gone through once for the keys of its claims, however many are asked for", () => {
++  const core = createCore();
++  const part = new Counted([[null, number(2)]]);
++  const { f, claim } = claimed(core, part);
++  const first = core.claimKey(claim, f, []);
++  const { reads } = part;
++  // Each key looks for the claim in the function, which reads the part once. It does not read it for the digest again.
++  assert.equal(core.claimKey(claim, f, []), first);
++  assert.equal(part.reads - reads, reads - 1);
++});
++
++test("the digest of a module that holds a value put off is not kept: its content may be another later", () => {
++  const core = createCore();
++  const later = new Lazy(number(2), new ScopeV(undefined));
++  const { f, claim } = claimed(core, new Struct([[null, later]]));
++  const before = core.claimKey(claim, f, []);
++  later.value = number(3);
++  assert.notEqual(core.claimKey(claim, f, []), before);
++});
+diff --git a/next/kernel/core.ts b/next/kernel/core.ts
+index e9df0f5e..fd774676 100644
+--- a/next/kernel/core.ts
++++ b/next/kernel/core.ts
+@@ -289,8 +289,10 @@ export const createCore = () => {
+    * list. So two functions that differ only in their parameters' names,
+    * or in how their parts are shared, have the same content.
+    */
+-  const contentOf = (v: V, binders: readonly Fn[], memo: Map<V, string>): Content => walked(contentWalk(v, aroundOf(binders), memo));
++  const contentOf = (v: V, binders: readonly Fn[], memo: Digests): Content => walked(contentWalk(v, aroundOf(binders), memo));
+   interface Content { digest: string; free: number }
++  /** The digests of the parts one walk met that reach out to nothing. `changing`: it met a cell or a value put off, whose content may be another later. */
++  type Digests = Map<V, string> & { changing?: boolean };
+   /**
+    * The functions around a part, the innermost first, each holding the one outside it. A walk
+    * that goes into a function adds one link: a list copied at each function would cost, for
+@@ -306,9 +308,10 @@ export const createCore = () => {
+     }
+     return undefined;
+   };
+-  const contentWalk = function* (v: V, binders: Around | undefined, memo: Map<V, string>): Walk<Content> {
++  const contentWalk = function* (v: V, binders: Around | undefined, memo: Digests): Walk<Content> {
+     const known = memo.get(v);
+     if (known !== undefined) return { digest: known, free: 0 };
++    if (v instanceof Lazy || v instanceof CellV) memo.changing = true;
+     let text: string;
+     let free = 0;
+     /** The digest of a part's content, once the part is walked; how far its free parameters reach is taken in. */
+@@ -391,10 +394,21 @@ export const createCore = () => {
+     }
+   };
+ 
++  /** The digests of the functions of modules, kept: each claim decided in a module is known by it, and to work it out goes through all of the module. */
++  const moduleDigests = new WeakMap<Fn, string>();
++  const moduleDigest = (f: Fn): string => {
++    let digest = moduleDigests.get(f);
++    if (digest === undefined) {
++      const memo: Digests = new Map();
++      ({ digest } = contentOf(f, [], memo));
++      if (memo.changing !== true) moduleDigests.set(f, digest);
++    }
++    return digest;
++  };
+   /** A module's identity: its function's content and what each parameter after the key slots is declared to be. */
+   const identityOf = (f: Fn, declares: readonly Declaration[] | undefined): string => {
+     const declared = declares === undefined ? "undeclared" : declares.map((d) => `${d.role} ${JSON.stringify(d.name)} ${d.identity ?? "-"}`).join("|");
+-    return `sha256:${sha256Text(`module ${contentOf(f, [], new Map()).digest} ${declared}`)}`;
++    return `sha256:${sha256Text(`module ${moduleDigest(f)} ${declared}`)}`;
+   };
+   const declarationsFor = (f: Fn, keyCount: number | undefined, declares: readonly Declaration[] | undefined, what: string): void => {
+     if (declares === undefined) return;
+@@ -441,7 +455,7 @@ export const createCore = () => {
+     if (binders === undefined) throw new InterfaceError("the claim is not inside that function");
+     const grounds = restsOn.filter((r) => r.kind !== "builder").map(restKey).sort();
+     declarationsFor(within, undefined, declares, "claimKey");
+-    const memo = new Map<V, string>();
++    const memo: Digests = new Map();
+     return `sha256:${sha256Text(`outcome ${identityOf(within, declares)} ${contentOf(claim, binders, memo).digest} ${grounds.join("|")}`)}`;
+   };
+ 

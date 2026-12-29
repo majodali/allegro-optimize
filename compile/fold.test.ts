@@ -115,7 +115,7 @@ for (const part of [0, 1]) test(`folds with functions made in compiled code, mad
       const first = await ran(text, "machine", 60_000);
       const { kind } = first.did.how;
       ends[kind] = (ends[kind] ?? 0) + 1;
-      // One that is refuted may spend all of it too: every kernel works a refuted value out again for each that reads it.
+      // One that is refuted may spend all of it too: what is after a refutation is looked over, in any number of steps (proposals/README.md, 1).
       if (kind === "limit" || first.steps >= 60_000) continue;
       // Where a program is refuted, compiled code may count other claims than the machine (CLAUDE.md, "Open").
       if (kind === "refuted") {
