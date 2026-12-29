@@ -61,6 +61,8 @@ export type Node =
 export interface Left {
   readonly part: object;
   readonly scope?: (values: readonly unknown[]) => object;
+  /** The part as a function of those values; undefined where it reads more. `tie` ties the names it reads of the program around it, but for some. */
+  readonly closed?: (tie: (part: object, scope: object, but: ReadonlySet<object>) => object) => object | undefined;
 }
 
 /** A name of a block bound to a value. It is evaluated when first needed, at most once. */

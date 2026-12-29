@@ -3,8 +3,8 @@
 // Added in allegro-optimize (UPSTREAM.md): Allegro has no such file.
 
 import type { Kernel, Rest } from "./interface.js";
-import { LimitReached, Refuted, Struct } from "./values.js";
-import type { Expr, Fn, Lazy, V } from "./values.js";
+import { Expr, KernelPrim, Lazy, LimitReached, Prim, Refuted, Struct } from "./values.js";
+import type { Fn, Sym, V } from "./values.js";
 import { ScopeV } from "./values.js";
 import type { Ctl, Gen, MachineState, Parts, Step } from "./machine-state.js";
 import { Call, Signal } from "./machine-state.js";
@@ -28,8 +28,12 @@ export interface Lent {
   writtenOf(fn: Fn): Fn;
   /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
   answered(claims: readonly (readonly [Expr, number])[], rests: readonly Rest[], steps: number): void;
+  /** Ties the names of an expression to a scope, but for these. */
+  tie(part: V, scope: ScopeV, but: ReadonlySet<Sym>): V;
   /** True for what is left of a claim that is counted as one that waits. */
   waits(claim: Expr): boolean;
+  /** True once a function that is not called by the machine, but by what it calls, is worth compiling. */
+  worth(fn: Fn): boolean;
   /** How many steps a call may take now: none where those that came to nothing were as many as the budget. */
   steps(): number;
   /** Tells of steps that came to no answer. They are not the evaluation's, which takes others for the same. */
@@ -39,7 +43,22 @@ export interface Lent {
   /** True where nothing happened since a call was opened that evaluating it again would do twice: no effect, no claim decided, and nothing waits. */
   untouched(call: OpenedCall): boolean;
 }
-export type Entering = (k: Kernel, lent: Lent) => Enter;
+export type Entering = (k: Kernel, lent: Omit<Lent, "worth">) => Enter;
+/** A value that whoever answers calls gave back put off. */
+export class PutOff extends Lazy {
+  /** The same as a call: a function, and what it is given. Undefined where it is only for the machine to evaluate. */
+  call: { readonly fn: Fn; readonly given: readonly V[] } | undefined = undefined;
+  /** Set where it was worked out since, and that told: this puts the value in, or leaves it to the machine where that cannot be. The value may be another one that is not worked out: then what choosing that one rests on stands in `rests`. */
+  worked: (() => void) | undefined = undefined;
+}
+/** True where primitives alone are applied in it. */
+const plain = (v: V): boolean => (v instanceof Expr ? (v.fn instanceof Prim || v.fn instanceof KernelPrim) && v.args.every(plain) : !(v instanceof Struct));
+/**
+ * What is asked for in the place of evaluating a value, as a call is. Not where it only applies primitives, to what waits for no call: the
+ * machine does that sooner than it asks.
+ */
+export const askedFor = (v: Lazy): PutOff["call"] =>
+  v instanceof PutOff && v.call !== undefined && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written))) ? v.call : undefined;
 /** What is left to evaluate of a call, in place of its value: a part of a body, and the scope it is evaluated in. */
 export class Remaining {
   constructor(readonly part: V, readonly scope: ScopeV) {}
@@ -135,8 +154,9 @@ export function makeEntered(m: MachineState) {
   };
 
   /** What the machine lends. */
-  const lent = (): Lent => ({
+  const lent = (): Omit<Lent, "worth"> => ({
     writtenOf: m.core.writtenOf,
+    tie: (part, scope, but) => m.core.tie(part, scope, new Map(), but),
     waits: (claim) => m.core.waitingClaims.has(claim),
     steps: () => (m.wasted < m.budget ? m.budget - m.spent : 0),
     wasted: (steps) => void (m.wasted += steps),

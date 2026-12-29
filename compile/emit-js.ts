@@ -127,7 +127,7 @@ class Shared {
         // Where it was in the last table read: a name keeps its place in keys that are shared.
         `let in${i}, at${i} = -1;`,
         `function tabled${i}(o) { if (!(o instanceof Table)) R(); if (o.shape !== in${i}) { at${i} = o.shape.places.get("$${i}") ?? -1; in${i} = at${i} < 0 ? undefined : o.shape; } return at${i} >= 0 && at${i} < o.length ? forced(o.items, at${i}) : R(); }`,
-        `function get${i}(o) { let v = o.$${i}; if (v === undefined) return tabled${i}(o); if (v instanceof Thunk) o.$${i} = v = force(v); return v; }`,
+        `function get${i}(o) { let v = o.$${i}; if (v === undefined) return tabled${i}(o); if (v instanceof Thunk) v = entry(o, "$${i}", v); return v; }`,
         ...(this.deep === undefined ? [] : [`function open${i}(o) { const v = o.$${i}; return v === undefined ? entryOpen(o, k${this.symbol(this.symbols.all[i])}) : open(v); }`]),
         `function seen${i}(o) { return o === undefined ? undefined : seen(entryIn(o, "$${i}")); }`,
       ].join("\n")),
@@ -503,9 +503,9 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     ...(variables.size > 0 ? [`    let ${[...variables].map((b) => `v${b.id}`).join(", ")};`] : []),
     [...later.values()].join("") + body.replaceAll("\0", own ? "a" : "p") + "  }",
     "}",
-    ...(f.asked !== undefined ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = asked(${f.id})); }`]
+    ...(f.asked !== undefined ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = kept(() => asked(${f.id}))); }`]
       : f.each ? [`let c${f.id};\nfunction h${f.id}() { return ${whole}; }`]
-      : f.constant ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = ${f.source !== undefined ? `from(${whole}, sources[${f.id}])` : whole}); }`]
+      : f.constant ? [`let c${f.id};\nfunction h${f.id}() { return c${f.id} !== undefined ? c${f.id} : (c${f.id} = kept(() => ${f.source !== undefined ? `from(${whole}, sources[${f.id}])` : whole})); }`]
       : []),
     ...(f.asValue && f.captures.length === 0 ? [`const m${f.id} = ${codeOf(f, [], now, f.itself && `new Leave(lefts[${shared.left(f.itself)}], [])`, undefined, shared.deep)};`] : []),
   ].join("\n");
@@ -551,6 +551,7 @@ export interface Emitted {
   /** HOST.constants: the symbols, numbered (Symbols). */
   readonly symbols: readonly object[];
   /** HOST.asked gives what the machine has for a constant, by the number of its function. */
+  /** HOST.lasting.n is more than 0 while one is worked out, as it is kept for all calls. */
   /** HOST.sources: for each function that is a constant, what the kernel evaluates to the same value. */
   readonly sources: readonly (object | undefined)[];
   /** HOST.lefts: the parts left to the machine. HOST.Leave is thrown with one, and the values it reads. */
@@ -569,6 +570,6 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
     }
   }()].join("");
   const now = nows.get(funcs[0]);
-  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave } = HOST;\nlet q;\n`;
+  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave, lasting } = HOST;\nlet q;\n// Works a constant out.\nfunction kept(f) { lasting.n++; try { return f(); } finally { lasting.n--; } }\n`;
   return { symbols: symbols.all, lefts: shared.lefts, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: ${shared.deep?.has(funcs[0]) ? "(...args) => drive(f0(...args))" : "f0"}, value: ${codeOf(funcs[0], [], now, undefined, undefined, shared.deep)}, closed: ${closedOver(funcs[0], last, now, shared.deep)} };\n` };
 }

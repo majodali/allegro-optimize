@@ -28,7 +28,13 @@ function T(n) {
 
 // What is evaluated when first needed. \`from\`: what the kernel handed over, where it did; \`looked\`: whether that was at hand was asked.
 // \`d\`: in code for deep recursion, a generator function that does what \`f\` does.
-class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.d = d; } }
+class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.d = d; this.stays = false; } }
+// The value of an entry, which takes its place. Not where that is this call's alone (\`stays\`): the next is to work it out again.
+function entry(o, name, t) {
+  const v = force(t);
+  if (!t.stays) o[name] = v;
+  return v;
+}
 function force(t) {
   if (t.v === undefined) { t.v = t.f(); t.f = null; t.d = undefined; }
   return t.v;
@@ -105,7 +111,7 @@ function forced(o, name) {
   }
   let v = o[name];
   if (v === undefined) R();
-  if (v instanceof Thunk) o[name] = v = force(v);
+  if (v instanceof Thunk) v = entry(o, name, v);
   return v;
 }
 function get(o, k) {

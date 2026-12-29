@@ -72,6 +72,20 @@ const seenThrough = (v: V, rests?: (r: Rest) => void): V => {
   }
 };
 
+/** The parts made functions of what they read, each once: it may be met again wherever it is compiled. */
+const closedParts = new WeakMap<V, { readonly keys: readonly (Param | Sym)[]; readonly around: Scope | undefined; readonly fn: Fn }>();
+/** A part as a function of the parameters and names it reads: a name is bound to a parameter in a block around it. */
+function closedPart(k: Kernel, part: V, keys: readonly (Param | Sym)[], around: Scope | undefined, tie: Parameters<NonNullable<Left["closed"]>>[0]): Fn {
+  const known = closedParts.get(part);
+  if (known !== undefined && known.around === around && known.keys.length === keys.length && known.keys.every((x, i) => x === keys[i])) return known.fn;
+  const params = keys.map((x) => (x instanceof Param ? x : new Param(x.fqn)));
+  const names = keys.flatMap((x, i) => (x instanceof Sym ? [[x, params[i]] as const] : []));
+  const body = around === undefined ? part : (tie(part, around, new Set(names.map(([x]) => x))) as V);
+  const fn = new Fn(params, names.length === 0 ? body : new Expr(k.kernelPrimitive("block") as unknown as V, [new Struct(names), body]));
+  closedParts.set(part, { keys, around, fn });
+  return fn;
+}
+
 const NOTHING: ReadonlySet<Param | Sym> = new Set();
 /**
  * The parameters and names a part leaves open: those it reads that neither a function or a block in it nor the scope of a
@@ -797,6 +811,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     const params = new Map<Level, Map<Param, number>>();
     const names = new Map<Level, Map<Sym, number | undefined>>();
     const reads: Node[] = [];
+    /** The scopes of the program it reads a name in that is not tied. */
+    const around = new Set<Scope>();
     const toRead: (readonly [V, Env | undefined])[] = [[v, env]];
     const levelOf = (x: Param | Sym, from: Env | undefined): Level => {
       for (let e = from; e !== undefined; e = e.outer) {
@@ -814,6 +830,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       for (const x of open(part)) {
         if (x === took) continue;
         const e = levelOf(x, at);
+        if ("scope" in e) around.add(e.scope);
         if ("params" in e) {
           const own = params.get(e) ?? new Map<Param, number>();
           params.set(e, own);
@@ -857,7 +874,16 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       const s = scopeIn(env, values, new Map());
       return took === undefined ? s : new ScopeV(s, new Map([...(s.params ?? []), [took, values[taken as number] as V]]));
     };
-    return { left: { part: v, scope: scope as Left["scope"] }, reads };
+    const closed: Left["closed"] = (tie) => {
+      if (!(v instanceof Expr) || took !== undefined || around.size > 1) return undefined;
+      const keys: (Param | Sym)[] = [];
+      for (const own of [...params.values(), ...names.values()]) for (const [x, i] of own) {
+        if (i === undefined || keys[i] !== undefined) return undefined;
+        keys[i] = x;
+      }
+      return closedPart(k, v, keys, [...around][0], tie);
+    };
+    return { left: { part: v, scope: scope as Left["scope"], closed }, reads };
   };
 
   funcOf(root, undefined, "root").asValue ||= handed;

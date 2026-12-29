@@ -16,7 +16,7 @@ import { Call, Signal, Task, merge } from "./machine-state.js";
 import type { Tasks } from "./machine-tasks.js";
 import type { Rules } from "./machine-rules.js";
 import type { Specializer } from "./machine-specializer.js";
-import { NotAhead, type Entered } from "./machine-enter.js";
+import { askedFor, NotAhead, PutOff, type Entered } from "./machine-enter.js";
 
 /** Makes the evaluator of one machine, over its state record. */
 export function makeEvaluation(m: MachineState) {
@@ -603,6 +603,10 @@ export function makeEvaluation(m: MachineState) {
         v.rests.forEach(rest);
         return v.value;
       }
+      if (v instanceof PutOff && v.worked !== undefined) {
+        v.worked();
+        if (v.done) return evaluate(v, scope);
+      }
       // A value that needs itself has no value: `n = n + 1`, read, would never end.
       // Unless a task that waits is working it out: then it is that task's to give, and still waits.
       if (v.busy) return taskOf.has(v) ? v : new Refuted("a value that needs itself to be known", undefined);
@@ -689,11 +693,16 @@ export function makeEvaluation(m: MachineState) {
     const [written, untied] = [v.written, v.untied];
     p?.using.push(used);
     const where = p !== undefined ? openWhere.get(v) : undefined;
+    // One given back by what answers calls may be answered as a call is.
+    const call = p === undefined && !m.ahead && !observed() && m.attempts === 0 && m.pauseAt === Infinity ? askedFor(v) : undefined;
+    if (v instanceof PutOff) v.rests.forEach((r) => mine.set(localKey(r), r));
+    const asWritten = (): Step => evaluate(v.written, v.scope);
+    const first = call === undefined || m.enter === undefined ? asWritten : (): Step => en.entered(m.enter as NonNullable<typeof m.enter>, call.fn, call.given, v.scope, asWritten);
     const wasOpened = m.opened;
     if (where !== undefined) m.opened = where.opened;
     if (where !== undefined && !outermost) m.unsure = Math.max(m.unsure, where.unsure);
     try {
-      const c = framed(passGen(() => evaluate(v.written, v.scope)), { pass: true });
+      const c = framed(passGen(first), { pass: true });
       c.collector = mine;
       r = yield c;
     } finally {

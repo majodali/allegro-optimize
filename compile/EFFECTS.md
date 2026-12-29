@@ -101,7 +101,7 @@ Whole programs of 4,000 turns, compiled against the machine, median of nine runs
 What compiled code has put off, and nothing has read, is given back so: in the entries of an answer, in what a field holds, and in the values a
 rest reads. `partLeft` in `lower.ts` finds what a part reads, and `putOff` in `index.ts` makes the kernel's value.
 
-1. **It goes back as written**, in a scope with what it reads, and the machine evaluates it if anything needs it. Calls in it are entered as any others.
+1. **It goes back as written**, in a scope with what it reads. Who evaluates it if anything needs it is told below.
 2. **Once for all that read it.** A name that two parts read goes into both as one value. So it is worked out once, and its claims are counted once.
 3. **What was worked out by then goes in as its value, with what it rests on.** That holds for a name too, whoever worked it out. Leaving that out gave right answers and lines, but a
    claim that did not name all it rests on. A program made at random showed it.
@@ -110,6 +110,33 @@ rest reads. `partLeft` in `lower.ts` finds what a part reads, and `putOff` in `i
 
 **A function made in compiled code goes back in the same way** (`functionGiven` in `index.ts`, 2026-12-29), as an answer, in an entry or in what is put off: as it was written, with what it reads, and the machine makes it again. It is one
 function in an answer, however often it stands there. One that carries a field still sends the call to the machine. Such calls were the machine's from start to end before.
+
+### Who works it out later
+
+Since 2026-12-29 such a value (`PutOff` in `machine-enter.ts`) also holds its part as a function of what it reads (`closedPart` in `lower.ts`), and what that is given. So it can be compiled, and answered as a call is:
+
+- **Where compiled code needs it**, it calls that function in the same run (`workedOut` in `index.ts`), and does not start again. Before, the machine worked out one layer, and all began again for the next.
+- **Where the machine needs it**, it asks for it as for a call. Not where only primitives are applied, to what waits for no call: the machine does that sooner itself (`askedFor`).
+- **What a call worked out counts once that call is told**, and not before. A call that comes to nothing lets go of all of it (`letGo`), so that no claim is counted twice or lost. Then each value is put in as the machine
+  would hold it when someone next asks for it.
+- **A constant of compiled code does not do this.** It is kept for all calls, also where the one that made it comes to nothing, so the machine works out what it reads.
+
+Whole programs, the best of a few runs, one computer (2026-12-29), as a share of the machine's time:
+
+| Program | Before | Now |
+|---|---|---|
+| `len(mk(20000))` | 1.03 | 0.15 |
+| the same list summed in a loop | 1.03 | 0.04 |
+| mapped, then summed | 1.09 | 0.03 |
+| mapped, kept in part, then summed, 10,000 | 1.30 | 0.06 |
+| gone through twice, 10,000 | 0.67 | 0.30 |
+| an endless stream, read at 5,000 and then 6,000 | 1.31 | 0.26 |
+| each structure's entries read the one before, 5,000 | 1.07 | 0.40 |
+| `len(mk(20))` | 1.40 | 1.38 |
+
+The last takes 6 ms where the machine takes 5: that is the time to compile.
+
+### What giving back gained
 
 Whole programs, compiled against the machine, medians of 7 runs (3 for the first), on one quiet computer (2026-12-28). Less than 1 is faster.
 

@@ -92,9 +92,7 @@ It is not always the quickest way. In `fold(add(k), n, 0)` what `add(k)` gives i
 plain code did the rest: 0.03 to 0.05 of the machine's time. Now all of it runs as code for deep recursion: 0.12 to 0.16. To leave the first such call to the machine would do the same to
 recursion that gives back structures, which then takes as long as on the machine.
 
-Not covered: a list that goes back to the machine with its tail put off, and is then gone through by another function, as in
-`len(mk(20000))` where nothing compiled calls both. The machine works out one tail at a time, and `len` starts again for each until it is left alone: 0.9 to 1.1 of the machine's time.
-The same holds for a structure whose entries read the one before. It does not depend on how deep it goes.
+A list given back with its tail put off, and then gone through by another function, as in `len(mk(20000))`, is worked out by compiled code too: `EFFECTS.md`, "Values still put off".
 
 ## Left to the machine
 
@@ -268,6 +266,10 @@ and 240 programs of the two random tests above.
 Deep recursion (`deep.test.ts`): 17 kinds of recursion, each 3,000 to 14,000 calls deep, and answers as deep. Besides that, `same` in `support.ts` runs every program of the tests as code for deep
 recursion from the start, and so does a test of the corpus. Of 16 faults 12 are caught, five of them as they run without end. Of the others one works a value out twice, one takes the
 stack where a list would do for values in fields, and two are safeguards. 440 random programs with other seeds agreed, and 120 that write.
+
+Values given back put off and needed later (`putoff.test.ts`): of 22 faults, 16 are caught, four of them by tests added for it. Of the other six, two would take the same part for a function of other names, which nothing
+was found to do. The other four are about claims and what they rest on, where a constant reads such a value or it turns out to be another one that is still put off: no program was found that needs them. The random programs found three mistakes while this was made, each about a claim: counted
+twice or not at all, or not naming all it rests on. Some 1,400 random programs with other seeds agreed after that, 120 of them programs that write.
 
 Folds (`fold.test.ts`): of 14 faults, 11 are caught, four of them by tests added for it. The other three only cost time. 320 random folds agreed, and 400 programs of the three random tests above.
 Two things about the other kernels showed in random programs. The reference kernel has a limit of its own to how deep it goes, so it is not compared there. And every kernel, Allegro's own among them, works a refuted value out again for each that reads it:

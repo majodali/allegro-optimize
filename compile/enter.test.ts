@@ -36,6 +36,8 @@ test("the speed programs are answered by compiled code, and no work is done twic
 
 /** True, but compiled code handles only whole bytes, and so leaves a call that needs it to the machine: a call that comes to nothing. */
 const CUT = 'bits.length(bits.slice("ab", 1, 3)) == 3';
+/** A stream that is the machine's to work out: the primitive in it is not compiled. */
+const MACHINES = "from(n) => {head: n, tail: from(bits.int(n) + 1)}\n";
 /** Why it does. */
 const NOT_TAKEN = "it refuses, or was given what compiled code does not take";
 
@@ -216,7 +218,7 @@ test("work that comes to nothing is not charged, and is no more than the budget"
   const [tight, alone] = [await ran(text, "compiled", free.steps), await ran(text, "machine")];
   assert.deepEqual(tight.did, alone.did);
   // Each is started again for an entry that is not worked out yet: all it did before is done again.
-  const again = program(`${SAY}sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nlast(s, i, x) => if i == 0 then s.head + x else last(s.tail, i - 1, x + sum(1, 50, 0))\nfrom(n) => {head: n, tail: from(n + 1)}\nsay(last(from(1), 60, 0))`);
+  const again = program(`${SAY}sum(i, n, acc) => if i > n then acc else sum(i + 1, n, acc + i)\nlast(s, i, x) => if i == 0 then s.head + x else last(s.tail, i - 1, x + sum(1, 50, 0))\n${MACHINES}say(last(from(1), 60, 0))`);
   const [some, none] = [await ran(again, "compiled", (await ran(again, "machine")).steps), await ran(again, "machine")];
   assert.deepEqual(some.did, none.did);
   assert.ok(some.entered!.left["no steps are left to it"] > 0);
@@ -557,7 +559,7 @@ test("calls that wait for a call inside them are no failures", async () => {
 });
 
 test("a call that needs very many arguments worked out goes to the machine", async () => {
-  const s = await same(program("from(n) => {head: n, tail: from(n + 1)}\nat(s, i) => if i == 0 then s.head else at(s.tail, i - 1)\noutput.write(int.text(at(from(1), 500)))"));
+  const s = await same(program(`${MACHINES}at(s, i) => if i == 0 then s.head else at(s.tail, i - 1)\noutput.write(int.text(at(from(1), 500)))`));
   // It starts again 173 times in all. With nothing but the limit for one call, it would be 503.
   assert.deepEqual([s.lines, s.left["it starts again too often"] >= 1, s.needed < 300], [["501"], true, true]);
 });
@@ -596,9 +598,9 @@ test("what comes back is used as the machine's own", async () => {
 
 test("compiled code takes over a call that is open on the machine", async () => {
   // The parser is one call. The machine begins it, and compiled code answers it from a call inside it.
-  const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(16)), "late");
+  const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(64)), "late");
   assert.ok(parser.entered!.takenOver >= 1);
-  assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(16)), "machine")).steps, "what the machine did for nothing is not charged");
+  assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(64)), "machine")).steps, "what the machine did for nothing is not charged");
   const count = "count(n) => if n == 0 then 0 else 1 + count(n - 1)\n";
   assert.ok((await same(program(`${SAY}${count}say(count(300))`))).takenOver >= 1);
   // Not where doing it again would show: an effect inside the call, a claim it decided, an answer it waits for.

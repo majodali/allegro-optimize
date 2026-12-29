@@ -36,7 +36,7 @@ One place: `machine-evaluation.ts`, where a call of a composed function opens it
      `output.write(show(...))` is itself an argument, and was worked out twice.
 3. **An entry that is still put off, and was made there, goes back put off** (2026-12-28). It may never
    end, or be refuted: in `box(n) => {a: n, b: spin(n)}`, working out `b` hung. It goes back as it was written, in a scope that holds what it reads,
-   and the machine works it out if anything needs it. So there is nothing to fall back from. Details are in `EFFECTS.md`, "Values still put off".
+   and is worked out if anything needs it, by compiled code where that pays (2026-12-29). So there is nothing to fall back from. Details are in `EFFECTS.md`, "Values still put off".
    Before, the machine evaluated the whole call. It still does where the part reads what its function does not have at hand.
    **What may perform an effect is not answered but given back**, for the machine to go on with (2026-12-28, `EFFECTS.md`).
 4. **What was handed in goes back as the same value**, still put off if it was. Without this, halving was no

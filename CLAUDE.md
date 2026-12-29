@@ -42,7 +42,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 179 of 179 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 187 of 187 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -57,16 +57,16 @@ paid for (`compile/MACHINE.md`, "When to compile and enter").
 Effects stay the machine's. A function that may perform one is compiled up to it, and gives back what is left of its body for the machine to go on with
 (`compile/EFFECTS.md`). A loop that writes at 1 turn in 100 takes about a tenth of the machine's time. One that writes at each turn is 5 to 8% slower than on the machine.
 
-What compiled code has put off, and nothing has read, goes back put off, for the machine to work out if anything needs it (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code.
+What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
+works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
 **Proposed next, not yet agreed:**
 
-1. What compiled code gave back put off, and the machine then needs, worked out by compiled code again and not one layer at a time by the machine.
-2. Later: the Wasm decision (step 5 of the plan).
+1. The Wasm decision (step 5 of the plan).
 
 **Open:**
 
-- A list given back with its tail put off, and gone through by another function, as `len(mk(20000))`, takes 0.9 to 1.1 of the machine's time (`compile/README.md`, "Deep recursion").
+- A loop whose first state is what a call gives still piles up its sums: about 0.8 of the machine's time (`compile/EFFECTS.md`, the table of loops with a structure as their state).
 - A function made by a call, and handed over as written, as `fold(add(k), n, 0)`, still piles up, and so does a fold inside a fold: 0.12 to 0.16 of the machine's time, where others take 0.03. The first took 0.03 to 0.05 before code for deep recursion (`compile/README.md`, "Deep recursion").
 - Every kernel, Allegro's own among them, works a refuted value out again for each that reads it, which may take exponentially many steps. Not reported to Allegro yet.
 - A line that calls a function which writes only sometimes, and a call that is handed a function which writes, are still the machine's.

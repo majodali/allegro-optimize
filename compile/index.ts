@@ -11,7 +11,7 @@
 // claims it decides. Called by the machine it counts them (`told`).
 
 import { Refusal, type Kernel, type Limits, type PrimitiveContext, type Rest, type Value } from "../next/kernel/interface.js";
-import { Remaining, type Lent } from "../next/kernel/machine-enter.js";
+import { PutOff, Remaining, type Lent } from "../next/kernel/machine-enter.js";
 import { Bits, CellV, Fn, Expr, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
@@ -97,10 +97,12 @@ interface Carried { readonly value: unknown; readonly name: Sym; readonly held: 
 
 interface CodeValue { code: (...args: unknown[]) => unknown; readonly arity: number; /** Its value from what is at hand (runtime-js.ts). */ now?: (...args: unknown[]) => unknown; from?: V; /** For one made in compiled code: itself as written, with what it reads. */ readonly left?: () => unknown; /** What gives the generator of a call, in code for deep recursion. */ deep?: (...args: unknown[]) => unknown; /** What it was compiled to, where it was handed over, and for deep recursion. */ made?: Made; madeDeep?: Made; /** What its own values rest on, where that is shared with others. */ reads?: Reads }
 /** The keys of a table, which others may share: its own are the first of them. */
+/** What is put off (runtime-js.ts). */
+interface Put { f: (() => unknown) | null; v: unknown; d: (() => unknown) | undefined; from?: V; stays: boolean }
 interface Keys { readonly names: string[]; readonly keys: Sym[] }
 /** The runtime (runtime-js.ts): the classes values are held in, and what reads them. */
 interface Runtime {
-  readonly Thunk: new (f: () => unknown) => object;
+  readonly Thunk: new (f: () => unknown, d?: () => unknown) => Put;
   readonly Float: new (x: number) => { readonly x: number };
   readonly Structure: new () => { names?: string[]; keys?: Sym[]; [property: string]: unknown };
   readonly Table: new (shape: Keys, items: unknown[], length: number) => { readonly shape: Keys; readonly items: unknown[]; readonly length: number };
@@ -134,6 +136,14 @@ interface World {
   /** True where every call is to run as code for deep recursion from the start (`startDeep`). */
   deep?: boolean;
   readonly instances: WeakMap<Fn, number>;
+  /** What the call now answered worked out of what was given back put off before. It is this call's until that is told, and then goes with what it is the value of. */
+  readonly working: Map<PutOff, unknown>;
+  /** What is kept from one call to the next and holds such a value now: it is to be worked out again by the next. */
+  readonly holding: { readonly t: Put; readonly f: Put["f"]; readonly d: Put["d"] }[];
+  /** More than 0 while a constant of compiled code is worked out. */
+  readonly lasting: { n: number };
+  /** Who is answered now. */
+  asked?: Asked;
   /** What the instances of a function made in a body are compiled as (instances.ts), by the function as written. */
   readonly shapes: WeakMap<Fn, { readonly shape: Shape; readonly versions: (fields: boolean) => Version | string }>;
   /** The structures of the kernel compiled code has met, for each way of holding an integer, with fields or not. */
@@ -147,7 +157,7 @@ export const INSTANCES = 4;
 const worlds = new WeakMap<Kernel, World>();
 const worldOf = (k: Kernel): World => {
   let w = worlds.get(k);
-  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
+  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), working: new Map(), holding: [], lasting: { n: 0 }, shapes: new WeakMap(), kept: { plain: { numbers: new WeakMap(), bigint: new WeakMap() }, fields: { numbers: new WeakMap(), bigint: new WeakMap() } }, handed: { plain: new WeakMap(), fields: new WeakMap() } }));
   return w;
 };
 const isPrimitive = (v: unknown): v is Prim | KernelPrim => v instanceof Prim || v instanceof KernelPrim;
@@ -237,7 +247,7 @@ const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0, deep = fal
   const always = new Reads(false, counting);
   for (const r of funcs[0].rests) always.rests.add(r as Rest);
   const asked = (i: number): unknown => taken(funcs[i].asked as V, "any", made, always);
-  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave }), world: w, mode, fields: funcs[0].fields, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
+  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave, lasting: w.lasting }), world: w, mode, fields: funcs[0].fields, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
   return made;
 };
 
@@ -267,8 +277,8 @@ function handedOver(f: Fn | Prim | KernelPrim, made: Made): CodeValue {
 }
 /** What gives the generator of a call, also for one that needs none. */
 const deepOf = ({ code, deep }: Pick<CodeValue, "code" | "deep">, made: Made): NonNullable<CodeValue["deep"]> => deep ?? made.atOnce(code);
-function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<CodeValue, "code" | "now" | "deep"> {
-  const leaving = (why: unknown) => ({ code: (): never => { throw why; } });
+function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<CodeValue, "code" | "now" | "deep"> & { /** Why it is not compiled. */ readonly why?: unknown } {
+  const leaving = (why: unknown) => ({ code: (): never => { throw why; }, why });
   const { lent, instances } = made.world;
   if (lent !== undefined) {
     const written = lent.writtenOf(fn);
@@ -339,6 +349,7 @@ const LOOKED_THROUGH = 16;
 const settled = (v: V, rests?: Reads, room: Room = { reads: READS }): V | undefined => {
   for (;;) {
     if (v instanceof Lazy) {
+      if (v instanceof PutOff && !v.done) v.worked?.();
       const x: V = v.value;
       const to = v.done || x instanceof Bits || x instanceof Quoted ? x : x instanceof NameRef ? boundTo(x.sym, x.scope, rests, room) : x instanceof Sym ? boundTo(x, v.scope, rests, room) : x instanceof Expr ? workedOutHere(x, v.scope, rests, room) : x instanceof Struct && x.entries.length <= MANY ? room.literal?.(v) : undefined;
       if (to === undefined) return undefined;
@@ -453,7 +464,92 @@ const refuse = (): never => {
 
 /** What is taken when first needed. Where it is answered as it was given, it goes back as that. */
 function waiting(v: V, made: Made, reads: Reads): object {
-  return Object.assign(new made.Thunk(() => taken(v, "any", made, reads)), { from: v });
+  const { working, holding } = made.world;
+  const f = (): unknown => {
+    const before = working.size;
+    const x = taken(v, "any", made, reads);
+    if (working.size > 0 && (working.size !== before || pending(v) !== undefined)) hold();
+    return x;
+  };
+  const d = pending(v) !== undefined ? function* (): Generator<unknown, unknown, unknown> {
+    // Asking whether it is worked out may put it in.
+    const it = settled(v) === undefined ? pending(v) : undefined;
+    const code = it !== undefined && !working.has(it) && made.world.lasting.n === 0 ? codeOf(it, made) : undefined;
+    if (it === undefined || code === undefined) return f();
+    reads.read(code);
+    const x = yield (code.deep as NonNullable<CodeValue["deep"]>)(...it.call!.given.map((a) => waiting(a, made, reads)));
+    working.set(it, x);
+    hold();
+    return x;
+  } : undefined;
+  const hold = (): void => {
+    t.stays = true;
+    holding.push({ t, f, d });
+  };
+  const t = new made.Thunk(f, d);
+  t.from = v;
+  return t;
+}
+/** What was given back put off and stands for this value, not worked out. */
+const pending = (v: V): PutOff | undefined => {
+  if (!(v instanceof Lazy) || v.done) return undefined;
+  const it = unsettled(v);
+  return it instanceof PutOff && it.call !== undefined ? it : undefined;
+};
+/** The code of what was given back put off, where it is compiled, or is worth it by now. */
+function codeOf(it: PutOff, made: Made): CodeValue | undefined {
+  const { lent } = made.world;
+  const { fn } = it.call as NonNullable<PutOff["call"]>;
+  const code = handedOver(fn, made);
+  if (code.made !== undefined) return code;
+  if (none.has(code) || !(lent?.worth(fn) ?? false)) return undefined;
+  const { code: run, now, why } = compiledFor(fn, made, code);
+  if (why === CARRIES) throw CARRIES;
+  if (why !== undefined) none.add(code);
+  else Object.assign(code, { code: run, now });
+  return why === undefined ? code : undefined;
+}
+/** Those that are not compiled. */
+const none = new WeakSet<CodeValue>();
+/** Works out what was given back put off by a call before. The machine is to do it where it is not compiled. What it reads is told to `reads`, and not to those of `made`: a structure that is kept may be read in a call of other code than the one it was taken for. */
+function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
+  const { working } = made.world;
+  let x = working.get(it);
+  if (x !== undefined) return x;
+  const code = codeOf(it, made);
+  if (code === undefined) throw new NotWorkedOut(it);
+  reads.read(code);
+  x = code.code(...it.call!.given.map((a) => waiting(a, made, reads)));
+  working.set(it, x);
+  return x;
+}
+/** Once a call is told, what it worked out of what was put off is the value of that. The machine is given it when it asks. */
+function workedNow(w: World, made: Made): void {
+  if (w.working.size === 0) return;
+  const to: Asked = { ...w.asked as Asked, had: new Map(), rests: groundsOf(made) };
+  for (const [it, x] of w.working) it.worked = () => {
+    it.worked = undefined;
+    let v: V;
+    try {
+      v = finished(to, given(to, x, "any", made) as unknown as V);
+    } catch (e) {
+      if (e === REFUSE || e === PUT_OFF || e === WEAKER) return;
+      throw e;
+    }
+    it.call = undefined;
+    // It may be one that was handed over, and the call did not read: what that rests on comes to it only now.
+    const reads = new Reads(false, false);
+    const is = settled(v, reads);
+    it.value = is ?? v;
+    it.rests = [...new Set([...(to.rests ?? []), ...(is === undefined ? [] : reads.rests)])];
+    if (is !== undefined) Object.assign(it, { done: true, scope: NOWHERE });
+  };
+}
+/** What a call worked out is not kept in what the next may read: only what is told is. */
+function letGo(w: World): void {
+  w.working.clear();
+  for (const { t, f, d } of w.holding) [t.v, t.f, t.d, t.stays] = [undefined, f, d, false];
+  w.holding.length = 0;
 }
 
 const keptIn = (made: Made): WeakMap<Struct, Kept> => made.world.kept[made.fields ? "fields" : "plain"][made.mode];
@@ -474,6 +570,8 @@ function taken(v0: V, kind: Kind, made: Made, reads: Reads): unknown {
 function takenNew(v0: V, v: V | undefined, kind: Kind, made: Made, reads: Reads): unknown {
   if (v === undefined) {
     const it = unsettled(v0);
+    // A constant is kept for all calls, also where this one comes to nothing, and so what it reads is the machine's to work out.
+    if (it instanceof PutOff && it.call !== undefined && kind === "any" && made.world.lasting.n === 0) return workedOut(it, made, reads);
     if (it !== undefined) throw new NotWorkedOut(it);
   }
   const fields = v instanceof Bits || v instanceof Struct || v instanceof Fn ? v.fields : undefined;
@@ -536,7 +634,7 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[]; /** In code for deep recursion: the structures already given back in this answer. */ readonly had?: Map<unknown, Value> }
+interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[]; /** In code for deep recursion: the structures already given back in this answer. */ readonly had?: Map<unknown, Value>; /** What it all rests on, where that is not what the call now answered read. */ readonly rests?: readonly Rest[] }
 /** Makes the scopes that are still to be made, and gives the answer. */
 const finished = <T>(to: Asked, x: T): T => {
   for (let next = to.todo?.pop(); next !== undefined; next = to.todo?.pop()) next();
@@ -587,10 +685,10 @@ function putOff(to: Asked, f: Evaluates, made: Made): V {
 /** What is left, as the kernel holds an expression that is put off. */
 function asWritten(to: Asked, of: Evaluates | CodeValue, x: Leave, made: Made): Lazy {
   // It may be read by what it reads: a function of the block it stands in.
-  const it = new Lazy(x.left.part as V, NOWHERE);
+  const it = new PutOff(x.left.part as V, NOWHERE);
   (to.off as NonNullable<Asked["off"]>).set(of, it);
   made.world.off = true;
-  (to.todo as (() => void)[]).push(() => { it.scope = scopeOf(to, x, made); });
+  (to.todo as (() => void)[]).push(() => { it.scope = scopeOf(to, x, made, it); });
   return it;
 }
 /** A function made in compiled code, which the machine makes again from what it is written as and reads: once in an answer, however often it stands there. */
@@ -601,15 +699,18 @@ function functionGiven(to: Asked, x: CodeValue, made: Made): V {
   return left instanceof Leave ? asWritten(to, x, left, made) : refuse();
 }
 /** The scope of what is left, with what it reads. A claim in it rests on what the values it reads do. */
-function scopeOf(to: Asked, { left, values }: Leave, made: Made): ScopeV {
-  const rests = groundsOf(made);
+function scopeOf(to: Asked, { left, values }: Leave, made: Made, it?: PutOff): ScopeV {
+  const rests = to.rests ?? groundsOf(made);
   if (rests === undefined) throw WEAKER;
-  return left.scope?.(values.map((x) => {
+  const read = values.map((x) => {
     if (x === undefined) return undefined;
     // What evaluates a name may have done so: then it gives a value, which rests on what this call read as any other does.
     const v = typeof x === "function" ? putOff(to, x as Evaluates, made) : entryGiven(to, x, made);
     return rests.length === 0 || (v instanceof Lazy && !v.done) || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
-  })) as ScopeV;
+  });
+  const fn = it === undefined || read.includes(undefined) ? undefined : left.closed?.((part, scope, but) => made.world.lent!.tie(part as V, scope as ScopeV, but as ReadonlySet<Sym>));
+  if (it !== undefined && fn !== undefined) it.call = { fn: fn as Fn, given: read as V[] };
+  return left.scope?.(read) as ScopeV;
 }
 /** What compiled code answers, as a value of the kernel. Structures may stand in each other deeper than the host's stack goes: then those inside are given first. */
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
@@ -730,6 +831,7 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
         w.lent.wasted(w.fuel.used);
         return { why: MAY_REST };
       }
+      workedNow(w, made);
       return { value, by: mode, steps: w.fuel.used, off: w.off };
     } catch (e) {
       if (e === SPENT) return { spent: true, by: mode };
@@ -747,6 +849,8 @@ function answered<T>(w: World, versions: (fields: boolean) => Version | string, 
         deep = true;
       }
       else throw e;
+    } finally {
+      letGo(w);
     }
   }
 }
@@ -819,6 +923,7 @@ export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean): ((args: re
   // The machine has counted the call itself, so entering the function is free.
   return (args, steps) => answered(w, versions, steps + 1, (m) => {
     const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [], had: m.deep ? new Map() : undefined };
+    w.asked = to;
     let x: unknown;
     try {
       x = codeIn(m)(...args.map((a) => waiting(a, m, m.reads)));

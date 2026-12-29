@@ -9,7 +9,7 @@
 
 import type { Kernel } from "../next/kernel/interface.js";
 import { machineWith } from "../next/kernel/machine.js";
-import { Needed, OpenedCall, Remaining, TakenOver, type Entering } from "../next/kernel/machine-enter.js";
+import { Needed, OpenedCall, Remaining, TakenOver, type Entering, type Lent } from "../next/kernel/machine-enter.js";
 import { CellV, Expr, Fn, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 
@@ -217,10 +217,20 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   let spent = 0;
   const entered: Entered = { asked: 0, answered: 0, parted: 0, takenOver: 0, claims: 0, needed: 0, compiled: 0, ms: 0, not: {}, left: {} };
   kept.set(k, entered);
+  const known = (written: Fn, fn: Fn): Known => {
+    let it = of.get(written);
+    if (it === undefined) of.set(written, (it = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0, open: undefined }));
+    return it;
+  };
   /** What is to be told of the call being answered, while it is not the one asked about. */
   let told: (() => void)[] | undefined;
-  lend(k, {
+  const all: Lent = {
     ...lent,
+    worth: (fn) => {
+      const it = known(fn, fn);
+      if (it.waits > 0) it.waits--;
+      return it.waits === 0 && paid(it, fn);
+    },
     wasted: (steps) => {
       wasted += steps;
       lent.wasted(steps);
@@ -233,7 +243,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       if (told === undefined) tell();
       else told.push(tell);
     },
-  });
+  };
+  lend(k, all);
   const of = new WeakMap<Fn, Known>();
   const code = new WeakMap<Fn, ReturnType<typeof entry>>();
   /** The steps a call took for nothing so far, where it is to start again. By its arguments: calls of one function wait for one another. */
@@ -254,8 +265,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   };
   const compiled = (it: Known, fn: Fn): ReturnType<typeof entry> & {} => {
     const from = performance.now();
-    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, lent, false);
-    const call = asOne ?? (entry(k, fn, lent, true) as Exclude<typeof asOne, undefined>);
+    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, all, false);
+    const call = asOne ?? (entry(k, fn, all, true) as Exclude<typeof asOne, undefined>);
     code.set(fn, call);
     entered.ms += performance.now() - from;
     // All that are compiled as one count once.
@@ -315,9 +326,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     return taken;
   };
   return (fn: Fn, written: Fn, given: readonly V[], turn: number) => {
-    let known = of.get(written);
-    if (known === undefined) of.set(written, (known = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0, open: undefined }));
-    const it = known;
+    const it = known(written, fn);
     if (turn === 0) {
       entered.asked++;
       const taken = open.length > 0 ? takenOver() : undefined;
