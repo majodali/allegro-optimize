@@ -232,9 +232,9 @@ export const chance = (seed: number) => (n: number): number => {
   return ((t ^ (t >>> 14)) >>> 0) % n;
 };
 
-/** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-export type Variant = "machine" | "reference" | "compiled" | "late" | "deep" | "checking" | "stumbling" | "crowded";
-export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : variant === "checking" ? createChecking() : variant === "stumbling" ? createStumbling() : variant === "crowded" ? createCrowded() : createKernelOf(variant));
+/** `usual`: what compiles as it does for a program. In `compiled` every function is at its first call, so that the hand-over is tried in as many places as may be. */
+export type Variant = "machine" | "reference" | "compiled" | "late" | "deep" | "checking" | "stumbling" | "crowded" | "usual";
+export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : variant === "checking" ? createChecking() : variant === "stumbling" ? createStumbling() : variant === "crowded" ? createCrowded() : variant === "usual" ? createCompiling() : createKernelOf(variant));
 
 /** The output, not said to answer at once: compiled code then leaves its effects to the machine, as it does those that may take time. */
 export const left: CapabilityImplementation = { ...output, create: (host) => output.create(host).map((p) => ({ ...p, atOnce: undefined }) as typeof p) };

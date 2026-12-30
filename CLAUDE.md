@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 253 of 253 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 254 of 254 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -54,7 +54,7 @@ Without a budget, a program that does not end runs on.
 
 All steps of `compile/MACHINE.md` are done. Functions made in a body are compiled once for all that are made of one as
 written (`compile/instances.ts`). Compiling is paid for by calls, and a call open on the machine may be taken over once it is
-paid for (`compile/MACHINE.md`, "When to compile and enter"). All that compiling costs is counted, and a function that does not pay for it is left to the machine for a while (2026-12-30, same place, rules 7 and 8).
+paid for (`compile/MACHINE.md`, "When to compile and enter"). All that compiling costs is counted, and a function that does not pay for it is left to the machine for a while (2026-12-30, same place, rules 7 to 9).
 
 Compiled code performs effects that answer at once (`output.write`) itself, wherever they stand (2026-12-29, `compile/EFFECTS.md`, "Performing effects in compiled code"). The machine keeps each with its answer, so that a run that comes to
 nothing performs none again, and compares them. A loop that writes at each turn takes about a fifth of the machine's time or less.
@@ -83,14 +83,14 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
 - After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).
 - What performs and is put in a structure, or handed to a function that is a value, still sends the call back to the machine where the call meets fields.
-- Functions put together by another (`comp(f, g)`) and used once take about 2 times as long as on the machine, and lists read once with one wait 1.7 to 2 times. That grows with their length alone.
+- Functions put together by another (`comp(f, g)`) and used once take 1.1 to 1.4 times as long as on the machine, and lists read once with one wait 1.7 to 2 times. That grows with their length alone.
 - The report of a claim may leave out a wait that was started, or a line that was written, within it and that it does not need (1 in about 4,300 random programs; `compile/EFFECTS.md`, "In structures and functions that are values").
 - Timings: `tsx` makes compiled code look slower, as it wraps each function made. Turn the files into plain JavaScript first, and repeat: a ratio varies by about 0.1.
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.
 - Where a program is refuted, compiled code may count another claim as the one the refutation reached, or miss one.
-  Lines and reasons are the same. Seen in 3 of 1,544 random programs, in one of about 480 that build what they do not work out, and in about 1 in 100 with chains whose elements claim: a claim counted 4 times, and 3 on the machine.
+  Lines are the same, and reasons but for one program: where two reads of one text both go past its end, compiled code may name the other (1 in about 5,000 random programs, 2026-12-30). Seen in 3 of 1,544 random programs, in one of about 480 that build what they do not work out, and in about 1 in 100 with chains whose elements claim: a claim counted 4 times, and 3 on the machine.
 - `specialize` may lose a refutation (`survey/refusal.ts`). It is Allegro's B-232, being worked on there.
 - A long text that is joined and not read costs more steps compiled than on the machine (`compile/MACHINE.md`, "Work on bits").
 
@@ -106,6 +106,6 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - `createDeep()` (`compile/support.ts`) runs every call as code for deep recursion from the start. A change to `emit-js.ts` must hold for both kinds of code, and `same` tries both.
 - Look at every round of a timing, not only the best or the middle one: one round in nine took 20 times as long, and no figure showed it.
 - `createCompiling(0)` compiles every function at its first call, and leaves none alone for not paying. The tests use it, to try the hand-over in as many places
-  as may be; the default waits (`compile/enter.ts`).
+  as may be; the default waits (`compile/enter.ts`), and is the tests' variant `usual`.
 - Do not print a corpus argument in full: some are endless streams.
 - In Allegretto, a lambda cannot have an indented body, and `use`, `none` and `is` cannot be names.

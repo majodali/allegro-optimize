@@ -196,7 +196,7 @@ interface World {
   /** More than 0 while a constant of compiled code is worked out. */
   readonly lasting: { n: number };
   /** Who is answered now. */
-  asked?: Asked;
+  asked?: Asked | undefined;
   /** What the instances of a function made in a body are compiled as (instances.ts), by the function as written. */
   readonly shapes: WeakMap<Fn, { readonly shape: Shape; readonly versions: Versions }>;
   /** The probes of functions (`asProbe` in infer.ts), by the parameter that waits; null where there is none. And how many were made of functions made of one as written. */
@@ -884,6 +884,8 @@ function letGo(w: World): void {
   w.early.length = 0;
   for (const { t, f, d } of w.holding) [t.v, t.f, t.d, t.stays, t.looked] = [undefined, f, d, false, false];
   w.holding.length = 0;
+  // What it handed over, up to every function of a long chain, is not to be held on to until the next call.
+  w.asked = undefined;
 }
 
 const keptIn = (made: Made): WeakMap<Struct, Kept> => made.world.kept[kinOf(made)][made.mode];
@@ -1251,7 +1253,8 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
         version = versions(fields, true, waiting, wary);
         if (typeof version === "string") return { needs: e.value };
       }
-      else if (e instanceof RangeError && !deep) {
+      // Something already waited where it is taken for pure, so what comes of this code is not used, deep or not. Where it may stop, it stops there first. From the next turn on it goes deep.
+      else if (e instanceof RangeError && !deep && !(w.hush.told && turn === 0 && at === Infinity && w.stop.n > 0)) {
         deep = true;
         if (waiting.length > 0) how.deep = true;
         w.deepened = (w.deepened ?? 0) + 1;

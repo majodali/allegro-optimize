@@ -10,7 +10,7 @@
 import type { Kernel } from "../next/kernel/interface.js";
 import { machineWith } from "../next/kernel/machine.js";
 import { Needed, OpenedCall, Remaining, TakenOver, type Entering, type Lent } from "../next/kernel/machine-enter.js";
-import { CellV, Expr, Fn, Lazy, NameRef, Param, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
+import { CellV, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 import { mayPerform } from "./reach.js";
 
@@ -147,6 +147,35 @@ function sizeOf(root: Fn, most: number, keep = true): number {
   return size;
 }
 
+/** A function made in a body is set up anew for each that is made: that takes more than the machine does for so many parts, where it calls nothing. */
+const SMALL = 32;
+/** True where a function applies primitives alone, and few of them. */
+function small(root: Fn): boolean {
+  const toRead: [V, ScopeV | undefined][] = [[root.body, undefined]];
+  for (let i = 0; i < toRead.length; i++) {
+    if (i >= SMALL) return false;
+    const [v, scope] = toRead[i];
+    if (v instanceof Expr) {
+      let by: V = v.fn;
+      for (let n = 0; n < 4 && (by instanceof NameRef || by instanceof Sym || (by instanceof Lazy && by.done)); n++) {
+        if (by instanceof Lazy) by = by.value;
+        else {
+          const name: Sym = by instanceof NameRef ? by.sym : by;
+          let s = by instanceof NameRef ? by.scope : scope;
+          while (s !== undefined && !s.bindings.has(name)) s = s.parent;
+          const b = s?.bindings.get(name);
+          if (b === undefined) return false;
+          by = (b.memo ?? b.value) as V;
+        }
+      }
+      if (!(by instanceof Prim || by instanceof KernelPrim)) return false;
+      for (const x of v.args) toRead.push([x, scope]);
+    } else if (v instanceof Fn) return false;
+    else if (v instanceof Struct) for (const [, e] of v.entries) toRead.push([e, scope]);
+  }
+  return true;
+}
+
 /** A call that could not be paid for when it was made, and that the machine evaluates. */
 class Waiting extends OpenedCall {
   /** How many calls the machine must have asked about before it is tried again, and how often it was. */
@@ -191,7 +220,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   kept.set(k, entered);
   const known = (written: Fn, fn: Fn): Known => {
     let it = of.get(written);
-    if (it === undefined) of.set(written, (it = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, owed: 0, left: 0, from: 0, open: undefined }));
+    if (it === undefined) of.set(written, (it = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : fn !== written && small(fn) ? Infinity : after, pause: 0, owed: 0, left: 0, from: 0, open: undefined }));
     return it;
   };
   /** What is to be told of the call being answered, while it is not the one asked about. */
@@ -235,7 +264,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     if (credit < it.from) return false;
     const size = sizeOf(fn, credit);
     if (size > credit) {
-      it.from = credit + credit / 4;
+      it.from = 2 * credit;
       return false;
     }
     spent += size;

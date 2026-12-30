@@ -429,7 +429,24 @@ compile and enter", rules 7 and 8). Two more things were found on the way:
 
 Over all 324 shapes and places that both answered, with 600 links, 37 took more than 1.25 times as long as the machine, and 45 before. The parser and the typed program take as long as before.
 
-**So these still take longer than on the machine**: functions put together by another, about 2 times, and lists read once with one wait, 1.7 to 2 times. Both grow with the length alone.
+**Functions put together by another, `comp(f, g)`,** were looked into next (2026-12-30). Three things took the time:
+
+- **A loop that waits went through its chains three times for nothing**: until the host's stack was full, then as code for deep recursion, then as `wary` code. Only then did it stop where it could have at first. Where something already waited that was taken for pure, so that what comes of the code is not used, it now stops there at once (`answered` in `index.ts`), on the first turn alone.
+  Doing so wherever the stack is full was tried, and made a loop with a wait now and then 1.7 times slower: going deep is what finds the values that wait there.
+- **Small functions were entered one by one** (`MACHINE.md`, "When to compile and enter", rule 9), and what was too large sized again and again.
+- **All that was handed over was held on to until the next call**, 2,400 functions here, which the collector then moved about.
+
+| 1,200 links, medians of 3 processes | Machine | Before | Now |
+|---|---|---|---|
+| called once | 35 | 60 | 46 |
+| given what waits | 84 | 90 | 95 |
+| made and called in a loop that waits | 326 | 526 | 404 |
+| held by a loop that waits | 278 | 541 | 319 |
+| functions around one another, made and called in a loop that waits | 223 | 312 | 224 |
+
+What is left is what it takes to hand each function over for one call. The other shapes, the parser and the typed program take as long as before.
+
+**So these still take longer than on the machine**: functions put together by another, 1.1 to 1.4 times, and lists read once with one wait, 1.7 to 2 times. Both grow with the length alone.
 
 ### What guards against a line lost or written twice
 

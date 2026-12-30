@@ -503,11 +503,16 @@ test("what compiling costs is counted in full, and a function that does not pay 
   assert.equal((await kernel(`${next}\nsay(q(1))`)).compiled, 1);
   const [both, free] = [await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`), await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`, 0)];
   assert.deepEqual([both.compiled, free.compiled > 1, both.lines], [1, true, free.lines]);
-  // Each call does next to nothing, and costs more to ask for than the machine takes.
-  const small = `comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\nf = mk(1200, (x) => x)\nsay(f(1))`;
+  // Each call does next to nothing, and costs more to ask for than the machine takes. Without that, 1,193 are answered, and 233 with it.
+  const small = `inc(x) => x + 1\ncomp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => inc(x * 3 + n) % 1009, f))\nf = mk(1200, (x) => x)\nsay(f(1))`;
   const [paid, free2] = [await kernel(small), await kernel(small, 0)];
-  assert.ok(paid.left["it does not pay"] >= 1 && paid.answered < 200, JSON.stringify(paid));
+  assert.ok(paid.left["it does not pay"] >= 1 && paid.answered < 400, JSON.stringify(paid));
   assert.deepEqual([free2.left["it does not pay"], paid.lines], [undefined, free2.lines]);
+  // A function made in a body that applies a few primitives alone is not compiled at all, however often it is called; one that calls a function may do much, and is.
+  const by = (part: string): string => `inc(x) => x + 1\nmk(n) => (x) => ${part}\nrun(f, i, a) => if i == 0 then a else run(f, i - 1, f(a))\nl = [mk(1), mk(2)]\n${Array.from({ length: 60 }, (_, i) => `say(l[${i % 2}](${i}))`).join("\n")}`;
+  const [few, calls] = [await kernel(by("(x * 3 + n) % 1009")), await kernel(by("inc(x * 3 + n) % 1009"))];
+  // `say` is answered in both, and `inc` in the second.
+  assert.ok(calls.answered > few.answered + 40 && calls.compiled >= few.compiled + 2 && few.lines.length === 60, JSON.stringify([few, calls]));
 });
 
 test("what is made in a body reads its own values, whatever they are and whichever were made before it", async () => {

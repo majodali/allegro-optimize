@@ -468,3 +468,10 @@ test("where a probe finds the host's stack full, the run begins again as code fo
   const [alone, crowded, roomy] = [await ran(text, "machine"), await ran(text, "crowded"), await ran(text, "compiled")];
   assert.deepEqual([crowded.did, crowded.deepened, roomy.deepened], [alone.did, 1, 0]);
 });
+
+test("a loop that waits, and goes far into what waits only at its end, stops before that and not after going through it again", async () => {
+  // It went through four chains three times, for nothing: as it was, as code for deep recursion, and as code that takes nothing for pure.
+  const text = `${HEAD}comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\ngo(i, a) => if i == 0 then a else\n    s = mk(3000, (x) => x)\n    t = timer.wait(i)\n    go(i - 1, s((a + t) % 1009))\nsay(go(4, 0))`;
+  const [alone, calling] = [await ran(text, "machine"), await ran(text, "usual")];
+  assert.deepEqual([calling.did, calling.deepened], [alone.did, 0]);
+});
