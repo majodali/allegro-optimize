@@ -22,14 +22,14 @@ export type Enter = (fn: Fn, written: Fn, given: readonly V[], turn: number) => 
 /** What the machine lends it. `structure` makes a structure the machine takes as one it evaluated. */
 export interface Lent {
   structure(entries: Struct["entries"]): Struct;
-  /** Makes a structure that is put off as it was written, as evaluating it does: that evaluates no entry, and takes no step. Undefined where the machine is to do it itself. */
-  literal(v: Lazy): Struct | undefined;
+  /** Makes a structure, or a function, that is put off as it was written, as evaluating it does: that evaluates no entry, and takes no step. Undefined where the machine is to do it itself. */
+  literal(v: Lazy): Struct | Fn | undefined;
   /** The function a name is bound to that nothing has read yet, made as reading it does: that takes no step. Undefined where it is bound to no function as it was written, or the machine is to do it itself. */
   named(name: Sym, from: ScopeV): Fn | undefined;
   /** The function as written that one was made from. */
   writtenOf(fn: Fn): Fn;
-  /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. */
-  answered(claims: readonly (readonly [Expr, number])[], rests: readonly Rest[], steps: number): void;
+  /** Counts the claims a call it answered decided, each as it was evaluated and how often, with what they and the answer may rest on, and the steps it took. False where the machine evaluates the call again all the same, to compare: then nothing the call worked out is to be kept. */
+  answered(claims: readonly (readonly [Expr, number])[], rests: readonly Rest[], steps: number): boolean;
   /** Ties the names of an expression to a scope, but for these. */
   tie(part: V, scope: ScopeV, but: ReadonlySet<Sym>): V;
   /** True for what is left of a claim that is counted as one that waits. */
@@ -57,8 +57,6 @@ export type Entering = (k: Kernel, lent: Omit<Lent, "worth">) => Enter;
 export class PutOff extends Lazy {
   /** The same as a call: a function, and what it is given. Undefined where it is only for the machine to evaluate. */
   call: { readonly fn: Fn; readonly given: readonly V[] } | undefined = undefined;
-  /** Set where it was worked out since, and that told: this puts the value in, or leaves it to the machine where that cannot be. The value may be another one that is not worked out: then what choosing that one rests on stands in `rests`. */
-  worked: (() => void) | undefined = undefined;
 }
 /** True where primitives alone are applied in it. */
 const plain = (v: V): boolean => (v instanceof Expr ? (v.fn instanceof Prim || v.fn instanceof KernelPrim) && v.args.every(plain) : !(v instanceof Struct));
@@ -228,19 +226,20 @@ export function makeEntered(m: MachineState) {
     },
     answered: (claims, rests, steps) => {
       // What is evaluated again is counted then.
-      if (m.checking && m.asking > 0 && m.replayed !== m.from) return;
+      if (m.checking && m.asking > 0 && m.replayed !== m.from) return false;
       m.spent += steps;
       rests.forEach(ev.rest);
       if (claims.length > 0) m.happened++;
       for (const [claim, times] of claims) m.core.decidedElsewhere(claim, times, [{ kind: "kernel", variant: m.variant }, ...rests]);
+      return true;
     },
     perform: (by, args) => ev.performFor(by, args),
     again: () => void (m.replayed = m.from),
     untouched: (call) => call.open && call.happened === m.happened,
     literal: (v) => {
-      if (v.done || v.busy || !(v.value instanceof Struct) || m.scratch !== undefined || m.programs !== undefined || m.ahead) return undefined;
+      if (v.done || v.busy || !(v.value instanceof Struct || v.value instanceof Fn) || m.scratch !== undefined || m.programs !== undefined || m.ahead) return undefined;
       const s = ev.evaluate(v.value, v.scope);
-      if (!(s instanceof Struct)) return undefined;
+      if (!(s instanceof Struct || s instanceof Fn)) return undefined;
       [v.value, v.done] = [s, true];
       if (v.scope.params !== undefined) v.scope = new ScopeV(undefined);
       return s;

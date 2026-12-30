@@ -379,3 +379,81 @@ test("a list read after a wait, step by step, is not gone through from its start
   const [alone, calling] = [await time("machine"), await time("compiled")];
   assert.ok(calling < 12 * alone, `${calling} ms, and ${alone} ms on the machine alone`);
 });
+
+test("a structure nothing has read yet, beside a chain of values that wait, is asked for first, and then the wait alone", async () => {
+  const read = "rd(s, k, z) => if k == 0 then z else rd(s.next, k - 1, (z + s.v) % 1009)\n";
+  for (const [what, make] of [
+    ["one built from its end", "mk(n, a) => if n == 0 then a else mk(n - 1, {v: n, next: a})\nx = mk(400, {})"],
+    ["one built as it is read", "mk(n) => if n == 0 then {} else {v: n, next: mk(n - 1)}\nx = mk(400)"],
+    ["one without end", "mk(n) => {v: n, next: mk(n + 1)}\nx = mk(1)"],
+  ] as const) {
+    const r = await agree(`${make}\n${read}say(rd(x, 400, timer.wait(3)))\nsay(rd(x, 400, 1))`, 1.5, 1500);
+    assert.equal(r.end.kind, "completed", what);
+    // It was asked about each entry once or twice, and answered next to none.
+    const { asked } = (await ran(`${HEAD}${make}\n${read}say(rd(x, 400, timer.wait(3)))`, "compiled")).entered!;
+    assert.ok(asked < 100, `${what}: ${asked} questions`);
+  }
+  // What is wrong with it is found when the machine finds it: at once, and not after the wait.
+  for (const text of [
+    `mk(n) => if n == 0 then {} else {v: 9 / (n - 5), next: mk(n - 1)}\n${read}say(1)\nsay(rd(mk(40), 40, timer.wait(3)))\nsay(timer.wait(1))`,
+    `mk(n, a) => if n == 0 then a else mk(n - 1, {v: 9 / (n - 5), next: a})\n${read}say(1)\nsay(rd(mk(40, {}), 39, timer.wait(3)))\nsay(timer.wait(1))`,
+    `told(n) =>\n  say(n)\n  n\nmk(n) => if n == 0 then {} else {v: told(n), next: mk(n - 1)}\n${read}say(rd(mk(12), 12, timer.wait(3)))\nsay(timer.wait(1))`,
+    `mk(n) => if n == 0 then {} else {v: timer.wait(n), next: mk(n - 1)}\n${read}say(rd(mk(12), 12, timer.wait(3)))\nsay(timer.wait(1))`,
+    `ok(n) =>\n  claim(n > 0)\n  n\nmk(n) => if n == 0 then {} else {v: ok(n), next: mk(n - 1)}\n${read}say(rd(mk(12), 12, timer.wait(3)))\nsay(timer.wait(1))`,
+  ]) await agree(text, 3);
+});
+
+test("a chain of functions each made around the last is compiled one by one, and not each with all it holds", async () => {
+  const mk = "mk(n, f) => if n == 0 then f else mk(n - 1, (x) => f((x * 3 + n) % 1009))\n";
+  const comp = "comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\n";
+  // More than are compiled into what holds them, and fewer.
+  for (const n of [5, 9, 40]) for (const make of [mk, comp]) for (const body of [
+    "f = mk(N, (x) => x)\nsay(f(1))\nsay(f(2))",
+    "f = mk(N, (x) => x)\nsay(f(timer.wait(3)))\nsay(f(timer.wait(1)))",
+    "f = mk(N, (x) => 9 / (x - x))\nsay(1)\nsay(f(timer.wait(3)))",
+    "told(x) =>\n  say(x)\n  x\nf = mk(N, told)\nsay(f(4) + f(timer.wait(2)))",
+    "ok(x) =>\n  claim(x > 0 - 1)\n  x\nf = mk(N, ok)\nsay(f(4) + f(timer.wait(2)))",
+    "no(x) =>\n  claim(x < 0)\n  x\nf = mk(N, no)\nsay(3)\nsay(f(4))",
+    "o = {f: mk(N, (x) => x + timer.wait(2)), l: [mk(N, (x) => x)]}\ng = o.l[0]\nh = o.f\nsay(g(3) + h(4))",
+    "go(i, a) => if i == 0 then a else\n    f = mk(N, (x) => x + i)\n    go(i - 1, f(a + timer.wait(i)))\nsay(go(4, 1))",
+  ]) await agree(make + body.replaceAll("N", String(n)), 3, 1500);
+  const text = `${HEAD}${mk}f = mk(1600, (x) => x)\nsay(f(timer.wait(3)))`;
+  const time = async (variant: "machine" | "compiled"): Promise<number> => {
+    const from = performance.now();
+    assert.equal((await ran(text, variant)).did.lines.length, 1);
+    return performance.now() - from;
+  };
+  await time("compiled");
+  // It took about 40 times as long as on the machine, and takes two to three times as long.
+  const [alone, calling] = [await time("machine"), await time("compiled")];
+  assert.ok(calling < 12 * alone, `${calling} ms, and ${alone} ms on the machine alone`);
+});
+
+test("a long text that stands in each value of a chain goes back as it is", async () => {
+  const long = "mk(n, a) => if n == 0 then a else mk(n - 1, a ++ \"abc\")\nrd(t, k, z) => if k == 0 then z else rd(t, k - 1, (z + bits.length(bits.slice(t, k * 8 - 8, k * 8)) * k) % 1009)\n";
+  await agree(`${long}t = mk(60, "")\nsay(rd(t, 60, timer.wait(3)))\noutput.write(t)`, 1.5, 1500);
+  await agree(`${long}go(i, a, t) => if i == 0 then {a: a, t: t, u: [t, t ++ "x"]} else go(i - 1, rd(t, 9, (a + timer.wait(i)) % 1009), t ++ "z")\nr = go(6, 1, mk(40, ""))\nsay(r.a)\noutput.write(r.t)\noutput.write(r.u[1])\noutput.write(r.u[0])`, 1.5, 1500);
+});
+
+test("what stands in a structure that several read is performed once, and its claims are counted once", async () => {
+  const defs = `told(x) =>\n  say(x)\n  x\nok(x) =>\n  claim(x > 0 - 9)\n  x\nvia(f, x) => f(x)\nrd(s, k, z) => if k == 0 then z else rd(s.next, k - 1, (z * 3 + s.v) % 1009)\n`;
+  const list = "mk(n) => if n == 0 then {} else {v: ACT, next: mk(n - 1)}\nx = mk(N)\n";
+  for (const act of ["timer.wait(n % 4)", "told(n)", "ok(n)", "if n % 6 == 0 then told(n) else n"]) for (const n of [2, 4, 9]) for (const [what, text] of [
+    // Read as a value of the program, compiled code had one of its own beside the machine's.
+    ["by two functions that are values", `${list}say(via((q) => rd(q, N, timer.wait(2)), x) + via((q) => rd(x, N, q), timer.wait(4)))`],
+    ["once before a wait, and once after", `${list}say(rd(x, N, timer.wait(2)) + via((q) => rd(x, N, q), timer.wait(4)))`],
+    ["at one line after another", `${list}say(rd(x, N, timer.wait(2)))\nsay(via((q) => rd(x, N, q), 1))\nsay(rd(x, N, 1))`],
+    // Tried as what a loop starts from, it was made there and again on the machine.
+    ["through another structure", `mk(n) => {v: ACT, next: mk(n + 1)}\no = {a: mk(1), b: timer.wait(4)}\ng(o) => rd(o.a, N, o.b)\nsay(g(o))\nsay(g({a: o.a, b: timer.wait(2)}))`],
+    // What of a value only some turns need, and another reads as a value of the program.
+    ["by one that needs it at some turns", `${list}rz(s, k, z) => if k == 0 then z else rz(s.next, k - 1, if z % 5 == 0 then z + 1 else (z * 3 + s.v) % 1009)\nsay(via((q) => rz(q, N, timer.wait(2)), x) + via((q) => rz(x, N, q), timer.wait(4)))`],
+    ["of an endless one, at each turn of a loop that writes", `mk(n) => {v: ACT, next: mk(n + 1)}\ngo(s, i, a) => if i == 0 then a else\n    t = told(i)\n    go(s, i - 1, rd(s, 3, (a + t) % 1009))\nsay(go(mk(1), 4, 0))`],
+    ["at each turn of a loop", `${list}go(s, i, a) => if i == 0 then a else\n    t = told(i)\n    go(s, i - 1, rd(s, N, (a + t) % 1009))\nsay(go(x, 4, 0))`],
+    ["made at each turn", `mk(n, a) => if n == 0 then a else mk(n - 1, {v: ACT, next: a})\ngo(i, a) => if i == 0 then a else\n    s = mk(N, {})\n    t = timer.wait(i)\n    go(i - 1, rd(s, N, (a + t) % 1009))\nsay(go(3, 0))`],
+    ["in functions made around each other", `comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x + (ACT)) % 1009, f))\no = {a: mk(N, (x) => ok(x)), b: ok(timer.wait(2))}\ng(o) => via(o.a, o.b)\nsay(g(o))\nsay(g({a: o.a, b: ok(timer.wait(2))}))`],
+  ] as const) try {
+    await agree(defs + text.replaceAll("ACT", act).replace(/\bN\b/g, String(n)), 3, 1500);
+  } catch (e) {
+    throw new Error(`${what}, ${act}, ${n}: ${(e as Error).message}`, { cause: e });
+  }
+});

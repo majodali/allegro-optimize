@@ -7,7 +7,7 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 
 **Changed here**, so that the machine can ask something else to answer a call (about 270 lines):
 
-- `next/kernel/machine-enter.ts` is ours: Allegro has no such file. It holds what may answer, what the machine lends it (two of these make a structure that is put off, and the function a name is bound to, in the place of its evaluation), and how it is asked. A value that was given back put off is asked for in the same way (`PutOff`, `askedFor`; `machine-evaluation.ts` does so).
+- `next/kernel/machine-enter.ts` is ours: Allegro has no such file. It holds what may answer, what the machine lends it (two of these make a structure or a function that is put off, and the function a name is bound to, in the place of its evaluation), and how it is asked. A value that was given back put off is asked for in the same way (`PutOff`, `askedFor`; `machine-evaluation.ts` does so).
 - `next/kernel/machine.ts`: `machineWith` makes a machine that asks. `createMachine` gives the machine as Allegro has it, which
   never hands a call over.
 - `next/kernel/machine-state.ts`, `machine-tasks.ts`, `machine-evaluation.ts` and `machine-observer.ts`: where a call is handed over, and the
@@ -21,6 +21,7 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 - `next/kernel/interface.ts`, `machine-observer.ts` and `next/launch/launcher.ts`: `waitsFor`, so that the launcher does not go through all that waits at each answer (2026-12-29). Proposed to Allegro (`proposals/README.md`, 5).
 - `next/launch/clock.ts` (2026-12-30): the virtual clock keeps open waits in a heap, and does not go through all of them at each answer. The order is the same. Proposed to Allegro (`proposals/README.md`, 5).
 - `next/kernel/machine-evaluation.ts`: a value given back put off that was begun, and waits, goes on from there and is not asked for again from its start (2026-12-29).
+- `next/kernel/values.ts` and `machine-evaluation.ts` (2026-12-30): any value put off, and not only one given back so, may have been worked out by compiled code since (`worked` on `Lazy`), and is put in when it is next read.
 - `next/kernel/core.ts`: `decidedElsewhere` counts the claims compiled code decides.
 - `next/kernel/core.ts` and `values.ts`: the rule each metadata field is registered with is kept in `RULES`, for the compiler to
   read. The kernel itself does not use it.

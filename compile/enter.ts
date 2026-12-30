@@ -191,12 +191,13 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       lent.wasted(steps);
     },
     answered: (claims, rests, steps) => {
-      const tell = (): void => {
+      const tell = (): boolean => {
         for (const [, times] of claims) entered.claims += times;
-        lent.answered(claims, rests, steps);
+        return lent.answered(claims, rests, steps);
       };
-      if (told === undefined) tell();
-      else told.push(tell);
+      if (told === undefined) return tell();
+      told.push(tell);
+      return true;
     },
   };
   lend(k, all);
@@ -344,6 +345,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     }
     // Each call the machine goes on to make needs less of the stack, and a run costs far less than it does on the machine.
     failed("why" in r && r.why === TOO_DEEP ? Math.floor(wasted / 16) : Infinity);
+    // One that went far and came to a wait is likely one of a chain, and so are the next ones, that would each go down it.
+    if ("needs" in r && mayPerform(r.needs)) it.waits = Math.max(it.waits, Math.floor(wasted / 16));
     return undefined;
   };
 };

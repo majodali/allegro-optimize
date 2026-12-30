@@ -205,6 +205,8 @@ export class Lazy {
   done = false;
   /** True while it is being evaluated: needing it again then means it needs itself. */
   busy = false;
+  /** Set where it was worked out since, and that told: this puts the value in, or leaves it to the machine where that cannot be. The value may be another one that is not worked out: then what choosing that one rests on stands in `rests`. */
+  worked: (() => void) | undefined = undefined;
   rests: readonly Rest[] = [];
   /**
    * Set where the expression is held as it was written, its names not yet tied to the scope:

@@ -23,6 +23,8 @@ export type Node =
   | { readonly op: "function"; readonly func: Func; readonly args: readonly Node[] }
   /** A value no run changes: evaluated at most once for all calls. */
   | { readonly op: "constant"; readonly func: Func }
+  /** The body of a constant that is a function the machine has, which is asked for at a run (`asked`) and compiled by itself. */
+  | { readonly op: "given" }
   /** A structure: every entry has a symbol as its key, or none has a key. An entry is evaluated when first read. */
   | { readonly op: "structure"; readonly keys: readonly object[] | undefined; readonly args: readonly Node[] }
   | { readonly op: "param"; readonly index: number }

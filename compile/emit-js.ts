@@ -297,7 +297,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       case "perform": return to(`perform(${shared.effect(n.by)}, [${n.args.map((a) => expr(a, "any", held)).join(", ")}])`, "any");
       case "stop": return expr(n.args[0], want, held);
       case "late": return to("L()", "any");
-      case "refuse": return "R()";
+      case "refuse": case "given": return "R()";
       case "rest": throw new Error("what is left stands inside something");
     }
   };

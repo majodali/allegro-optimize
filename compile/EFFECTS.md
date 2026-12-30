@@ -389,12 +389,40 @@ Compiled code's share of the machine's time, medians of three processes with fiv
 
 Tried, and not kept: to ask less often for values that turn out small (fewer questions and no less time, and calls elsewhere were left to the machine), and to give a name that one value alone reads along with that value, so that the machine holds one value a turn and not three (half the questions, and slower with 8,000 turns).
 
+### Shapes that were slow
+
+2026-12-30. Some 27 ways of building a value were each tried in 13 places among waits, lines and claims, to find what is slower than on the machine. Four shapes took time that grew with the square of their length, and each is mended:
+
+- **Functions made around one another**, as in `mk(n - 1, (x) => f((x + n) % 1009))`: each was compiled with all it holds. No more than 8 functions made of one as written are now compiled in (`handedIn` in `lower.ts`). The next is handed over when the code runs, and compiled by itself.
+- **A long text that stands in each value of a chain** was turned into the kernel's bits each time. It is now done once in an answer (`textGiven` in `index.ts`), but not where values may carry fields.
+- **A value nothing has read yet, beside one that waits**: each link of the chain was found out in a question of its own. The machine is now asked for the value nothing has read first (`needsOnly`, and `lacks`), and the rest is gone through once.
+- **A call that goes far and then comes to a wait** counts for more (`enter.ts`): the next ones wait longer before they are tried.
+
+Milliseconds for 1,200 links, plain JavaScript, the typical best of 5 rounds in each of three processes, before and after in turns:
+
+| Program | Machine | Before | Now |
+|---|---|---|---|
+| functions around one another, called | 27 | 135 | 44 |
+| the same, given what waits | 41 | 1,400 | 100 |
+| functions put together by another, `comp(f, g)` | 35 | 98 | 58 |
+| the same, given what waits | 70 | 4,000 | 250 |
+| lists made by a call that calls itself, given what waits | 58 | 120 | 115 |
+
+At 600 links: a text built and read around a wait took 2.9 times as long as the machine and takes 1.1; lists held by a loop that waits took 1.6 to 2.1 times as long, and take 0.7 to 1.3. That is one try, and such figures vary.
+
+**So these still take longer than on the machine**: functions made and used once about 1.7 to 3.5 times, as each is compiled or called for one use, and lists read once with one wait about 2 times. Both now grow with the length alone. At 9,600 links there is still one question for each.
+
 ### What guards against a line lost or written twice
 
 - What guards effects that answer at once does so here (above): each is kept with its answer, met again and compared.
 - A value is waited for on behalf of a call only where nothing was performed in it. Taking that away writes lines at another time, and a test catches it.
 - **Only the machine asks for a wait or a request.** A value that was begun goes on from where it waits, and is never asked for from its start: once it was, and a request was made twice. Random programs found that, before it was
   pushed, and tests hold it.
+
+- **What stands in a value is the machine's own, or is put in its place** (2026-12-30). Programs made at random, with chains whose entries write, wait and claim, showed two mistakes that were there before: a wait was asked for twice, and claims were counted twice. A request
+  could have been made twice. Lines were lost too, but only seen in `checking`, where the machine evaluates each call again to compare: 4 of the 8 answers that were looked at. In both compiled code had made a structure that the machine then made again, each with entries of its own. Now:
+  - A value of the program with an entry that waits, performs or claims is read as the machine holds it (`isLate` in `lower.ts`), also where that is inside a structure or a function.
+  - What compiled code made of a call the machine had put off (`calledHere`) takes the place of that call once the run is told, when the machine next asks for it (`worked` in `values.ts`). It keeps nothing of a run that is not told.
 
 ### The order after an answer
 
@@ -408,6 +436,9 @@ compiled code (as it is, taken over late, as code for deep recursion, checked, a
 
 Of 30 faults planted, 14 are caught, four of them by tests added for it. Of the other 16, seven only cost time or lead to a run that the machine takes over. The rest take away safeguards for which no program was found, among them that a claim decided in a run keeps it from waiting, and that
 a value which is the call's own is waited for as that (`passed`).
+
+Chains of structures, functions and texts whose elements write, wait, claim or refuse (2026-12-30): some 1,500 programs made at random on the code as it is now, and 1,570 of the kind before, each in the same five ways: the machine's lines, requests and order in all. The commit before
+differed in 21 answers of about 750 such programs. Claims are counted otherwise in 1 to 5 runs of some 180 programs, only where the program is refuted. Of 16 faults planted, 7 are caught; the other nine cost time only, or take away safeguards for which no program was found.
 
 Long chains (2026-12-30): loops of 20 to 150 turns made at random, with a wait, a refusal, a claim, a line or much work beside the values of the chain: more than 3,500 programs, each in the same five ways, all with the machine's lines, asks and their order. In two of 500 a refuted claim was counted more than once, as
 before this step. Of 21 faults planted, 13 are caught, one of them as it takes too long. The other eight take away safeguards for which no program was found, also not among 500 made at random for each: among them which expressions a probe may stand in, and what a probe or a try that failed leaves counted. The reference kernel has no room for most

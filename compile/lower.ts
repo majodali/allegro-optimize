@@ -12,6 +12,8 @@ import { Binding, Func, partsOf, PRIMITIVES, TooLarge, Unsupported, type Left, t
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
 export const NAMES: ReadonlyMap<string, string> = new Map(shipped.map((p) => [p.hash, p.name] as const));
+/** So many functions made of one as written are compiled into what holds them. The others are handed over at a run: each may hold the next, without end. */
+const INSIDE = 8;
 /** A function larger than this is not compiled. */
 const LARGEST = 20_000;
 /** Nor one that stands for more parts than this, written out or as values it holds. */
@@ -195,6 +197,7 @@ function deciding(): (root: Node) => boolean {
       const n = nodes.pop();
       if (n === undefined) continue;
       if (n.op === "claim") it.claims = it.holds = true;
+      if (n.op === "given") it.holds = true;
       if (n.op === "apply" || n.op === "spread") it.applies = true;
       if (n.op === "call") it.evaluates.add(met(n.callee));
       if (n.op === "constant") it.evaluates.add(met(n.func));
@@ -241,8 +244,8 @@ function deciding(): (root: Node) => boolean {
 function settleClaims(funcs: readonly Func[], inlined: readonly Node[]): void {
   const decides = deciding();
   for (const f of funcs) {
-    if (!f.constant) continue;
-    // One that waits may have come by the time it is needed.
+    if (!f.constant || f.body.op === "given") continue;
+    // One that waits may have come by the time it is needed. What an entry performs is performed once, whoever reads it: then the structure is to be the machine's own, and not another one like it.
     if (!decides(f.body) && !(f.asked !== undefined && isLate(f.body))) f.asked = undefined;
     else if (f.asked === undefined) {
       f.each = true;
@@ -252,7 +255,7 @@ function settleClaims(funcs: readonly Func[], inlined: readonly Node[]): void {
   if (inlined.some(decides)) throw new Unsupported("a value put off decides a claim, and reads what is around it");
 }
 
-/** True where evaluating it comes to something only the machine can evaluate, or may perform. */
+/** True where evaluating it comes to something only the machine can evaluate, or may perform, or gives a structure or a function that holds such. */
 function isLate(root: Node): boolean {
   const met = new Set<object>();
   const toRead = [root];
@@ -263,7 +266,7 @@ function isLate(root: Node): boolean {
       met.add(inside);
       toRead.push(inside instanceof Func ? inside.body : inside.value);
     }
-    if (n.op !== "structure" && n.op !== "function") toRead.push(...partsOf(n));
+    toRead.push(...partsOf(n));
   }
   return false;
 }
@@ -279,7 +282,7 @@ export const PERFORMS = "it performs an effect";
  * answer at once: what else is not compiled is left to the machine where it is needed ("late" in ir.ts). `waiting`: the parameters of the first that may
  * perform, or wait, when they are evaluated. `wary`: so may what is read in a structure, and what a function that is a value is given.
  */
-export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false, waiting: readonly number[] = [], wary = false): readonly Func[] {
+export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false, waiting: readonly number[] = [], wary = false, writtenOf?: (fn: Fn) => Fn): readonly Func[] {
   const funcs: Func[] = [];
   const rests = new Set<object>();
   const value = (v: V): V => seenThrough(v, (r) => void rests.add(r));
@@ -292,6 +295,26 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   const pending: (() => void)[] = [];
   let [bindings, nodes, depth] = [0, 0, 0];
 
+  const inside = new Map<Fn, Set<object>>();
+  /**
+   * What the machine has for a function that is not to be compiled into this: it is asked for at a run. Undefined for one that is. `writtenOf` gives the function as written that one was made
+   * of. One made in compiled code is as written, in a scope of its own.
+   */
+  const handedIn = (fn: Fn, env: Env | undefined): V | undefined => {
+    if (!counting) return undefined;
+    const from = writtenOf?.(fn) ?? fn;
+    const scope = env !== undefined && "scope" in env && env.outer === undefined ? env.scope : undefined;
+    if (env === undefined ? from === fn : scope === undefined) return undefined;
+    const one = scope ?? fn;
+    let all = inside.get(from);
+    if (all === undefined) inside.set(from, (all = new Set()));
+    if (all.has(one) || all.size < INSIDE) {
+      all.add(one);
+      return undefined;
+    }
+    return scope === undefined ? fn : new Lazy(fn, scope);
+  };
+  const given = new Map<Fn, Map<Scope | undefined, Node>>();
   const funcOf = (fn: Fn, env: Env | undefined, name: string): Func => {
     let at = made.get(fn);
     if (at === undefined) made.set(fn, (at = new Map()));
@@ -397,6 +420,15 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   };
   const valued = new Map<Func, readonly [V, Env | undefined]>();
   const asValue = (fn: Fn, env: Env | undefined, name: string, from: Func): Node => {
+    const by = handedIn(fn, env);
+    if (by !== undefined) {
+      const at = by instanceof Lazy ? by.scope : undefined;
+      let here = given.get(fn);
+      if (here === undefined) given.set(fn, (here = new Map()));
+      let n = here.get(at);
+      if (n === undefined) here.set(at, (n = constantOf(new Map(), fn, name, () => ({ op: "given" }), by, by)));
+      return n;
+    }
     const func = funcOf(fn, env, name);
     func.asValue = true;
     valued.set(func, [fn, env]);
@@ -446,15 +478,15 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   /** The function a callee surely is, and where it is written; undefined where that is worked out at a run. */
   const calleeOf = (v: V, env: Env | undefined): { readonly fn: Fn; readonly env: Env | undefined; readonly name: string } | undefined => {
     const f = value(v);
-    if (f instanceof Fn) return { fn: f, env, name: "unnamed" };
-    if (f instanceof Lazy) return f.value instanceof Fn ? { fn: f.value, env: scopeOf(f, env), name: "unnamed" } : undefined;
+    if (f instanceof Fn) return handedIn(f, env) !== undefined ? undefined : { fn: f, env, name: "unnamed" };
+    if (f instanceof Lazy) return f.value instanceof Fn && handedIn(f.value, scopeOf(f, env)) === undefined ? { fn: f.value, env: scopeOf(f, env), name: "unnamed" } : undefined;
     if (f instanceof Param) {
       const p = paramOf(f, env);
       return p !== undefined && "given" in p ? calleeOf(p.given, undefined) : undefined;
     }
     if (f instanceof NameRef || f instanceof Sym) {
       const n = f instanceof Sym ? named(f, env) : tied(f.scope, f.sym);
-      if ("fn" in n) return { ...n, name: f instanceof Sym ? f.fqn : f.sym.fqn };
+      if ("fn" in n) return handedIn(n.fn, n.env) !== undefined ? undefined : { ...n, name: f instanceof Sym ? f.fqn : f.sym.fqn };
     }
     return undefined;
   };

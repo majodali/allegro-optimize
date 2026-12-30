@@ -658,7 +658,7 @@ export function makeEvaluation(m: MachineState) {
         v.rests.forEach(rest);
         return v.value;
       }
-      if (v instanceof PutOff && v.worked !== undefined) {
+      if (v.worked !== undefined) {
         v.worked();
         if (v.done) {
           m.moved++;

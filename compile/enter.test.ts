@@ -465,7 +465,21 @@ test("a function made anew at each turn is compiled by itself once, and then as 
   const called = await go("((x) => x + i)(acc)");
   assert.deepEqual([called.lines.slice(300), called.compiled <= 5, called.answered >= 299], [["45150"], true, true]);
   const handed = await go("twice((x) => x + i, acc)");
-  assert.deepEqual([handed.lines.slice(300), handed.compiled <= 5, handed.answered >= 299, handed.left[ANEW]], [["90300"], true, true, undefined]);
+  // The loop makes the values itself, two turns at a time, and little is left to ask for.
+  assert.deepEqual([handed.lines.slice(300), handed.compiled <= 5, handed.entered.asked < 700, handed.left[ANEW]], [["90300"], true, true, undefined]);
+});
+
+test("what a loop tries of a call that was put off reads what it was given where that was given", async () => {
+  // It was made of names of the caller, `cons(w, l)`, that stand for something else where its entries are read.
+  const lists = "nil = {kind: `nil}\ncons(h, t) => {kind: `cons, head: h, tail: t}\nsum(l, acc) => if l.kind == `nil then acc else sum(l.tail, acc + l.head)\nmap(l, f) => if l.kind == `nil then nil else cons(f(l.head), map(l.tail, f))\n";
+  const turn = (head: string): string => `turn(i, a, l) =>\n  w = i\n  if i <= 0 then a + sum(l, 0) else turn(i - 1, i - w, map(cons(w, l), ${head}))\n`;
+  for (const [head, end] of [["(y) => get(l, `head)", "refuted"], ["(y) => y + w", "completed"]] as const) {
+    const s = await sameBoth(program(`${lists}${turn(head)}say(n) => output.write(int.text(n))\nsay(turn(4, 1, nil))\nsay(turn(3, 1, cons(2, nil)))`));
+    assert.equal(s.end.kind, end, head);
+    const k = createCompiling(0), f = exported(k, lists + turn(head) + "export q(a) => turn(4, a, nil)\n").get("q") as Value;
+    const r = k.evaluate(k.expression(f, [value(k, 1)]), STEPS);
+    assert.equal(r.refuted, end === "refuted", head);
+  }
 });
 
 test("what is made in a body reads its own values, whatever they are and whichever were made before it", async () => {
@@ -599,9 +613,8 @@ test("what comes back is used as the machine's own", async () => {
 });
 
 test("compiled code takes over a call that is open on the machine", async () => {
-  // The parser is one call. The machine begins it, and compiled code answers it from a call inside it.
+  // The parser is one call, that the machine begins: compiled code answers it from a call inside it, or does most of what it calls.
   const parser = await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(128)), "late");
-  assert.ok(parser.entered!.takenOver >= 1);
   assert.ok(parser.steps < 0.25 * (await ran(withInput(read(`${SPEED_DIR}/parser.alg`), flatInput(128)), "machine")).steps, "what the machine did for nothing is not charged");
   const count = "count(n) => if n == 0 then 0 else 1 + count(n - 1)\n";
   assert.ok((await same(program(`${SAY}${count}say(count(300))`))).takenOver >= 1);
