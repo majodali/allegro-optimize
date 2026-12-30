@@ -7,10 +7,11 @@ import { program, ran, same, type Variant } from "./support.js";
 import { emitTimed } from "../next/corpus/speed/programs.js";
 import { machineWith } from "../next/kernel/machine.js";
 import type { Entering } from "../next/kernel/machine-enter.js";
-import { Bits, Prim } from "../next/kernel/values.js";
+import { Bits, Prim, Quoted, Struct, type Sym, type V } from "../next/kernel/values.js";
 import type { Kernel } from "../next/kernel/interface.js";
 import { launch, type CapabilityImplementation } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
+import { report } from "../next/launch/report.js";
 import { shipped } from "../next/prims/index.js";
 import { createCompiling } from "./enter.js";
 
@@ -137,6 +138,40 @@ test("an effect that would be lost or done twice ends the run with a fault, befo
     assert.deepEqual([r.lines, r.end.kind], [lines, "fault"]);
     assert.match(r.end.reason!, reason);
   }
+});
+
+test("so does one given another structure, and the same one is taken for the same", async () => {
+  const text = "capability report\nf(c, n) => report.message({level: `note, text: [c, n]})\nd = claim(1 == 1)\nf(d, 5)";
+  const int = (n: number): Bits => new Bits(Uint8Array.of(0, 0, 0, 0, 0, 0, 0, n), 64);
+  /** Performs it with this in place of what stands under `text`, made of the symbols the program has, and gives the call up. */
+  const told = async (make: (text: Struct["entries"][number], structure: (all: Struct["entries"]) => Struct) => Struct["entries"]) => {
+    let [by, asked]: [Prim | undefined, number] = [undefined, 0];
+    const k = machineWith((k, lent) => (_fn, _written, given) => {
+      if (given.length !== 2 || asked++ > 0) return undefined;
+      const s = k.symbolData("note") as unknown as V;
+      const key = (name: string): Sym => (k.symbolData(name) as unknown as Quoted).inner as Sym;
+      const entries = make([key("text"), lent.structure([[null, new Bits(Uint8Array.of(1), 1)], [null, int(5)]])], lent.structure);
+      lent.perform(by as Prim, [lent.structure([[key("level"), s], ...entries])]);
+      return undefined;
+    });
+    const primitive = k.primitiveFunction.bind(k);
+    (k as { primitiveFunction: Kernel["primitiveFunction"] }).primitiveFunction = (d) => {
+      const f = primitive(d);
+      if (d.purity === "effectful" && d.part === "message") by = f as unknown as Prim;
+      return f;
+    };
+    let messages = 0;
+    const r = await launch({ createKernel: () => k, program: emitTimed(text).program, configuration: { ceiling: ["report"] }, target: { capabilities: [report({ message: () => void messages++, status: () => {} })], primitives: shipped } });
+    return [r.end.kind, messages, asked > 0];
+  };
+  // The machine has the outcome of a claim where this has what it holds.
+  assert.deepEqual(await told((e) => [e]), ["completed", 1, true]);
+  for (const [what, make] of [
+    ["another entry", ([k]) => [[k, int(5)]]],
+    ["another deep in it", ([k, v], structure) => [[k, structure([(v as Struct).entries[0], [null, int(6)]])]]],
+    ["one too few", () => []],
+    ["one without its key", ([, v]) => [[null, v]]],
+  ] as [string, Parameters<typeof told>[0]][]) assert.deepEqual(await told(make), ["fault", 1, true], what);
 });
 
 test("an effect that was begun and did not come back is not begun again", async () => {

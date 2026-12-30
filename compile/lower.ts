@@ -7,7 +7,7 @@
 import type { Kernel, Rest, Value } from "../next/kernel/interface.js";
 import { Bits, CellV, Decided, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, Refuted, RULES, ScopeV, Struct, Sym, Writer, type V } from "../next/kernel/values.js";
 import { shipped } from "../next/prims/index.js";
-import { infer, mayPerform } from "./infer.js";
+import { infer, outcomeLeaves, mayPerform } from "./infer.js";
 import { Binding, Func, partsOf, PRIMITIVES, TooLarge, Unsupported, type Left, type Node } from "./ir.js";
 
 /** A primitive is known by the hash of its content: one that only has the name of a shipped one is not it. */
@@ -607,7 +607,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
         const claims = first instanceof Expr && value(first.fn) instanceof KernelPrim && (value(first.fn) as KernelPrim).name === "claim" && first.args.length === 1;
         return claims ? { op: "claim", ...(counting ? { site: first } : {}), args: [part(first.args[0]), part(v.args[1])] } : { op: "after", args: [part(first), part(v.args[1])] };
       }
-      if (op === "claim") throw new Unsupported("it uses the outcome of a claim as a value");
+      if (op === "claim") return { op, ...(counting ? { site: v.site ?? v } : {}), outcome: true, args: [part(v.args[0]), { op: "truth", value: true }] };
       if (op === "block") {
         const inner = blockOf(value(v.args[0]), env, f);
         return inner === undefined ? { op: "refuse" } : { op: "let", body: node(v.args[1], inner, f) };
@@ -1021,6 +1021,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   rests.forEach((r) => funcs[0].rests.add(r));
   waiting.forEach((i) => funcs[0].performing.add(i));
   infer(funcs);
+  if (outcomeLeaves(funcs)) throw new Unsupported("it uses the outcome of a claim as a value");
   // Such a value is evaluated wherever it is read, and what it performs would be performed at each.
   if (loud && inlined.some((n) => mayPerform(n, from.get(n) as Func))) throw new Unsupported("a value put off may perform an effect, and reads what is around it");
   return funcs;

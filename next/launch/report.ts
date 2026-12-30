@@ -161,6 +161,7 @@ export function reportMessage(sink: ReportSink): PrimitiveDeclaration {
     capability: REPORT.name,
     part: "message",
     arity: 1,
+    atOnce: true,
     run: (args, context) => {
       sink.message(messageOf(args[0], context) ?? kindNote("message", context.kind(args[0])));
       return context.structure([]);
@@ -175,6 +176,7 @@ export function reportStatus(sink: ReportSink): PrimitiveDeclaration {
     capability: REPORT.name,
     part: "status",
     arity: 1,
+    atOnce: true,
     run: (args, context) => {
       const n = statusOf(args[0], context);
       if (n === undefined) {

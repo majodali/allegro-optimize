@@ -462,3 +462,51 @@ export function infer(funcs: readonly Func[]): void {
     });
   }
 }
+
+/**
+ * True where the outcome of a claim ("claim" in ir.ts) may come to where more than its content is seen: in the answer, in a structure or a function, or in what the machine is given to go on with. No
+ * effect sees it. Compiled code holds it as `true`, and only the machine tells how the claim came out. What only looks into one may be left to the machine as any other part.
+ */
+export function outcomeLeaves(funcs: readonly Func[]): boolean {
+  const [params, bindings, results] = [new Map(funcs.map((f) => [f, new Set<number>()] as const)), new Set<Binding>(), new Set<Func>()];
+  let any = false;
+  /** Its value may be one. */
+  const may = (n: Node, f: Func): boolean => {
+    switch (n.op) {
+      case "param": return params.get(f)!.has(n.index);
+      case "bound": return bindings.has(n.binding);
+      case "call": return results.has(n.callee);
+      case "constant": return results.has(n.func);
+      case "if": return may(n.args[1], f) || may(n.args[2], f);
+      case "claim": return n.outcome === true || may(n.args[1], f);
+      case "after": return may(n.args[1], f);
+      case "stop": return may(n.args[0], f);
+      case "let": return may(n.body, f);
+      default: return false;
+    }
+  };
+  for (const f of funcs) each(f, (n) => { any ||= n.op === "claim" && n.outcome === true; });
+  if (!any) return false;
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const f of funcs) {
+      each(f, (n) => {
+        if (n.op === "call") n.args.forEach((a, i) => { if (!params.get(n.callee)!.has(i) && may(a, f)) changed = params.get(n.callee)!.add(i) !== undefined; });
+        if (n.op === "bound" && !bindings.has(n.binding) && may(n.binding.value, f)) changed = bindings.add(n.binding) !== undefined;
+      });
+      if (!results.has(f) && may(f.body, f)) changed = results.add(f) !== undefined;
+    }
+  }
+  for (const f of funcs) {
+    if ((f === funcs[0] || f.asValue || f.constant) && results.has(f)) return true;
+    let leaves = false;
+    each(f, (n) => {
+      if (leaves) return;
+      const out = n.op === "structure" || n.op === "function" || n.op === "put" || n.op === "write" || n.op === "carried" || n.op === "apply" || n.op === "spread" || n.op === "rest" || n.op === "late" ? n.args
+        : n.op === "stop" ? n.args.slice(1) : [];
+      leaves = out.some((a) => may(a, f));
+    });
+    if (leaves) return true;
+  }
+  return false;
+}

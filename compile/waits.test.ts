@@ -365,3 +365,17 @@ for (const [part, what, made] of [[0, "programs that wait", waiting], [1, "other
   assert.ok(otherWay <= runs / 50);
   assert.ok(done >= RANDOM / 2 && lines >= RANDOM * 2 && asked >= RANDOM);
 });
+
+test("a list read after a wait, step by step, is not gone through from its start for each step", async () => {
+  const text = (n: number): string => `${HEAD}l(n, a) => if n == 0 then a else l(n - 1, {v: n, next: a})\nc(s, n, k) => if k == 0 then n else c(s.next, n + s.v % 3, k - 1)\nx = l(${n}, {})\noutput.write(int.text(c(x, timer.wait(3), ${n})))`;
+  await same(text(60), 200);
+  const time = async (variant: "machine" | "compiled"): Promise<number> => {
+    const from = performance.now();
+    assert.equal((await ran(text(3_000), variant)).did.lines.length, 1);
+    return performance.now() - from;
+  };
+  await time("compiled");
+  // It took about 60 times as long as on the machine, and takes about twice as long.
+  const [alone, calling] = [await time("machine"), await time("compiled")];
+  assert.ok(calling < 12 * alone, `${calling} ms, and ${alone} ms on the machine alone`);
+});

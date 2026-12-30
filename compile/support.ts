@@ -11,6 +11,7 @@ import { shipped } from "../next/prims/index.js";
 import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
 import { timer } from "../next/launch/timer.js";
+import { report } from "../next/launch/report.js";
 import { http, type Transport } from "../next/launch/http.js";
 import { nextTurn, virtualClock, type Clock } from "../next/launch/clock.js";
 import type { CapabilityImplementation } from "../next/launch/launcher.js";
@@ -242,7 +243,9 @@ function answering() {
     asked.push(`${request.method} ${request.url}`);
     return new Promise((resolve) => nextTurn(() => resolve({ status: 200 + (request.url.length % 7), headers: [], body: new TextEncoder().encode(`at ${request.url}`) })));
   };
-  return { asked, capabilities: [timer(noted), http(transport)] };
+  // What is reported is told as a request is, in its place among them.
+  const told = (what: string, x: unknown): void => void asked.push(`${what} ${JSON.stringify(x, (_, v) => (typeof v === "bigint" ? `${v}` : (v as unknown)))}`);
+  return { asked, capabilities: [timer(noted), http(transport), report({ message: (m) => told("message", m), status: (n) => told("status", n) })] };
 }
 /** `leaves`: the machine performs all effects. */
 export async function ran(text: string, variant: Variant, budget?: number, leaves = false) {
@@ -251,7 +254,7 @@ export async function ran(text: string, variant: Variant, budget?: number, leave
   const { lines, end, ...rest } = await launch({
     createKernel: () => (k = kernelOf(variant)),
     program: emitTimed(text).program,
-    configuration: { ceiling: ["output", "timer", "http"], ...(budget === undefined ? {} : { steps: budget }) },
+    configuration: { ceiling: ["output", "timer", "http", "report"], ...(budget === undefined ? {} : { steps: budget }) },
     target: { capabilities: [leaves ? left : output, ...capabilities], primitives: shipped },
   });
   const { steps, ...how } = end as typeof end & { steps?: number };

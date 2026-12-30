@@ -167,6 +167,9 @@ making a list of promises for all. 200 random programs that wait gave the same l
 **The virtual clock does the same** (`next/launch/clock.ts`, 2026-12-30): for each answer it goes through all open waits for the one due first. With 20,000 open the machine took 5.9 s, and takes 3.9 s with a heap in its place. That is a clock for tests, so programs
 in use gain nothing. The file here differs from Allegro's in that alone and can be copied. A test compares its order with that of a sorted list (`compile/waits.test.ts`).
 
+**To hand an effect a structure takes time that doubles with each level**, where each level holds the one below it twice (found 2026-12-30): `report.message(d(20, "a"))` with `d(n, r) => if n == 0 then r else d(n - 1, [r, r])` takes about 0.5 s, and four times that for two levels more. Seen by timing; where the time goes was not
+looked into, and there is no patch.
+
 ## 6. In what order independent parts go on after an answer
 
 Where one answer lets two parts go on that have nothing to do with one another, the machine and the former reference kernel (`oracle/kernel.ts` here) may take them up in another order. Then they ask for the next waits, or write lines, in

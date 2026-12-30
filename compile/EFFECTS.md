@@ -226,13 +226,43 @@ An effect takes about 10 microseconds in a long loop. In the fourth row about 40
 
 ### What still goes to the machine, and a way around each
 
-None of these is built or tried.
+None of these is built or tried. In a loop that does one of them at each turn, only that goes to the machine: such loops took 0.1 to 0.4 of its time when they were measured on 2026-12-30.
 
 - **The wait itself**, always (see "Values that wait"). What is around it is compiled.
 - **A value that performs, put in a structure or handed to a function that is a value, in a call that meets fields.** Without fields it is compiled ("In structures and functions that are values").
 - **An argument the machine has put off that may perform**, where the machine has something else to do meanwhile: then it evaluates the call. Else it works the argument out and asks again.
-- **An effect given a structure or a function.** The entries have to be worked out in full first.
-- **A claim's outcome as a value, `attempt`, and a run that is observed or sliced**, as before.
+- **An effect given a function.** One given a structure is compiled ("What an effect is given").
+- **A claim's outcome that is put in a structure, kept by a function, or given back.** One that is only looked into is compiled ("The outcome of a claim").
+- **`attempt`, and a run that is observed or sliced.** No Allegretto text can write `attempt`.
+- **The statements of a program itself.** The machine goes through them once, and calls compiled code from there. In the small programs of the corpus that is over half of all steps, but each is done once, and to compile it takes longer.
+
+### What an effect is given
+
+**Built 2026-12-30.** `report.message` takes a structure, and it and `report.status` were not said to answer at once, so each went to the machine. Now both are (`atOnce`), and compiled code hands over structures. All that stands in one is worked out before the effect is performed, each entry in full before
+the next, as on the machine: any may write a line, refuse or wait. The machine still keeps each effect with what it was given, and compares: `sameData` in `machine-evaluation.ts` now goes through structures that are deep, or stand in many places, and through the outcome of a claim.
+
+### The outcome of a claim
+
+**Built 2026-12-30.** `positive(n) => claim(n > 0)` gives the outcome of the claim. That is `true`, and also tells how the claim came out, which a host can ask for (`outcomeOf`) and a description shows. Compiled code holds plain `true`, so it would lose that.
+Now `outcomeLeaves` (`infer.ts`) follows where an outcome may come to, through names, parameters, branches and what functions give. Where all that read it look at its content alone, it is compiled. Where it may come to an answer, a structure or a function, the function stays on the machine, as before.
+
+Milliseconds for 500 turns, plain JavaScript, medians of three processes with five rounds each, on one cloud computer:
+
+| Each turn | Machine | Compiled, before | Now |
+|---|---|---|---|
+| reports a text | 131 | 33 | 7 |
+| reports a structure | 139 | 38 | 10 |
+| reports a status | 127 | 31 | 7 |
+| calls a function that gives a claim | 127 | 31 | 5 |
+| joins two claims with `&&` | 127 | 32 | 6 |
+| makes a request (not changed) | 165 | 66 | 67 |
+
+### Two slow cases found on the way
+
+Both were there before, had nothing to do with the above, and are mended:
+
+- **A structure that stands in an answer in many places** (`d(n, r) => ... d(n - 1, [r, r])`) was given back once for each place, but for code for deep recursion. That doubled with each level: 2 s at 19 levels, and 8 ms on the machine. Now it is given back once (`had` in `index.ts`).
+- **A list read step by step after a wait** was gone through from its start for each step: each value of the chain was tried, and came to nothing for want of the list itself, which the machine had not worked out. That is now noted (`lacks` in `index.ts`). A list of 1,000, read twice between waits, took 2.7 s, and takes 0.2 s, against 0.1 to 0.16 s on the machine.
 
 ### In structures and functions that are values
 
@@ -385,6 +415,9 @@ such chains, and they are compared with the machine alone.
 
 Loops that wait at each turn (2026-12-30): about 1,000 more loops made at random and 5,600 programs with structures, with the machine's lines and asks in all. In seven of these and those of the way there a claim was counted otherwise than on the machine, and in all seven the code before this step did the same.
 Of the faults planted in what is left of the step, a control beside them, those that take the early stop from the host's stack, that do not look through names, that ask for each wait, and that turn round the order of the clock are caught. Those that stop too soon or not in code for deep recursion are not: they cost time alone, as the machine then works the value out.
+
+What an effect is given, and outcomes (2026-12-30, `given.test.ts`, `performs.test.ts`): about 5,000 programs made at random that report, claim, write, wait and refuse, each run five ways, did what they do on the machine, claims included. Of 17 faults planted, a control beside them, 16 were caught.
+The other showed a rule that was not needed, and is gone: no effect sees how a claim came out.
 
 ## Steps
 

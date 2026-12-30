@@ -18,14 +18,36 @@ import type { Rules } from "./machine-rules.js";
 import type { Specializer } from "./machine-specializer.js";
 import { askedFor, NotAhead, PutOff, type Entered, type Performed } from "./machine-enter.js";
 
-/** The same data: what an effect was given, and what it is given now. A field on it is not looked at, as compiled code hands over none. */
-const sameData = (a: V, b: V): boolean => {
-  if (a instanceof Lazy) return sameData(a.value, b);
-  if (b instanceof Lazy) return sameData(a, b.value);
-  if (a instanceof Bits && b instanceof Bits) return a.bitLength === b.bitLength && a.bytes.length === b.bytes.length && a.bytes.every((x, i) => x === b.bytes[i]);
-  if (a instanceof Quoted && b instanceof Quoted) return a.inner === b.inner;
-  if (a instanceof Struct && b instanceof Struct) return a.entries.length === b.entries.length && a.entries.every(([k, e], i) => (k === b.entries[i][0] || (k !== null && b.entries[i][0] !== null && sameData(k, b.entries[i][0] as V))) && sameData(e, b.entries[i][1]));
-  return a === b;
+/**
+ * The same data: what an effect was given, and what it is given now. A field on it is not looked at, as compiled code hands over none, nor how a claim came out, which no effect sees. `through` gives what
+ * a value comes to. Structures may stand in each other deeper than the host's stack goes, and one in many places: each two are compared once.
+ */
+const sameData = (one: V, other: V, through: (v: V) => V): boolean => {
+  const content = (v: V): V => {
+    for (v = through(v); v instanceof Decided; v = through(v.inner));
+    return v;
+  };
+  const met = new Map<V, V>();
+  const waits: (readonly [V, V])[] = [[one, other]];
+  for (let next = waits.pop(); next !== undefined; next = waits.pop()) {
+    const [a, b] = [content(next[0]), content(next[1])];
+    if (a === b || met.get(a) === b) continue;
+    if (a instanceof Bits && b instanceof Bits) {
+      if (a.bitLength !== b.bitLength || a.bytes.length !== b.bytes.length || !a.bytes.every((x, i) => x === b.bytes[i])) return false;
+    } else if (a instanceof Quoted && b instanceof Quoted) {
+      if (a.inner !== b.inner) return false;
+    } else if (a instanceof Struct && b instanceof Struct) {
+      if (a.entries.length !== b.entries.length) return false;
+      met.set(a, b);
+      for (let i = 0; i < a.entries.length; i++) {
+        const [[k, x], [l, y]] = [a.entries[i], b.entries[i]];
+        if ((k === null) !== (l === null)) return false;
+        if (k !== null && l !== null) waits.push([k, l]);
+        waits.push([x, y]);
+      }
+    } else return false;
+  }
+  return true;
 };
 /** Throws, as a stack that runs out does, where the host has no room for so many calls more. */
 const roomFor = (calls: number): number => (calls === 0 ? 0 : 1 + roomFor(calls - 1));
@@ -1233,7 +1255,7 @@ export function makeEvaluation(m: MachineState) {
     if (m.replayed < m.performed.length) {
       const was = m.performed[m.replayed];
       const name = (p: Prim): string => (p.declaration.purity === "effectful" ? `${p.declaration.capability}.${p.declaration.part}` : p.declaration.name);
-      if (was.by !== by || was.args.length !== args.length || !was.args.every((a, i) => sameData(a, args[i]))) throw new KernelFault(`compiled code performed ${name(was.by)} where the machine performs ${name(by)}, or with other arguments`);
+      if (was.by !== by || was.args.length !== args.length || !was.args.every((a, i) => sameData(a, args[i], through))) throw new KernelFault(`compiled code performed ${name(was.by)} where the machine performs ${name(by)}, or with other arguments`);
       if (was.answer === undefined && was.refused === undefined) throw new KernelFault(`${name(by)} was begun and did not come back: it is not known whether it was performed`);
       m.replayed++;
       settle();

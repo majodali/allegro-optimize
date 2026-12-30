@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 239 of 239 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 246 of 246 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -65,6 +65,8 @@ fifth of the machine's time. Loops that do next to nothing at each turn take abo
 What performs or waits inside a structure, or is handed to a function that is a value, stays in compiled code too (2026-12-30, same file, "In structures and functions that are values"): such programs that write take about a tenth of the machine's time. A call that meets one is run again as `wary` code,
 which takes no entry and no parameter for pure.
 
+Compiled code also hands an effect a structure (`report.message`), and compiles claims whose outcome is a value that is only looked into, as in `positive(n) => claim(n > 0)` (2026-12-30, same file, "What an effect is given" and "The outcome of a claim"): about a twentieth of the machine's time.
+
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
@@ -74,6 +76,7 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 
 **Open:**
 
+- The machine, and the reference kernel, take time that doubles with each level to hand an effect a structure whose parts stand in it twice (`proposals/README.md`, 5). Not mended here.
 - A loop still piles up where its first state takes more than about 130,000 steps, or decides a claim (`compile/README.md`, "Functions handed over"). An entry of its state that is never needed and refuses or does not end piles up too: about 0.4 of the machine's time.
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
 - After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).

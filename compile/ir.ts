@@ -39,8 +39,11 @@ export type Node =
   | { readonly op: "write"; readonly field: object; readonly args: readonly [Node, Node] }
   /** What the first carries in the field the second names, or the third where it carries none. */
   | { readonly op: "carried"; readonly args: readonly [Node, Node, Node] }
-  /** The second, once the first is known to be true. `site` is the claim, where claims are counted. */
-  | { readonly op: "claim"; readonly site?: object; readonly args: readonly [Node, Node] }
+  /**
+   * The second, once the first is known to be true. `site` is the claim, where claims are counted. `outcome`: the claim itself is the value, and the second is
+   * `true`. On the machine that value also tells how the claim came out, which is lost here: so it may only be looked into (`outcomeLeaves` in infer.ts).
+   */
+  | { readonly op: "claim"; readonly site?: object; readonly outcome?: true; readonly args: readonly [Node, Node] }
   /** The second, once the first has a value. */
   | { readonly op: "after"; readonly args: readonly [Node, Node] }
   /** After the arguments come a value for each of `callee.captures`. */

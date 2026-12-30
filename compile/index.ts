@@ -326,10 +326,12 @@ function performed(by: Prim, args: readonly unknown[], made: Made): unknown {
   if (w.fuel.trying) throw TOO_LONG;
   if (w.lent === undefined || w.hush.n > 0 || w.lasting.n > 0) throw new NotHanded("it performs an effect in a value that is put off");
   if (w.said.n >= MOST_SAID) throw new NotHanded("it performs too many effects");
+  const had = new Map<unknown, Value>();
   const given_ = args.map((x) => {
     const c = made.fields && x instanceof made.Carrying ? x.value : x;
-    if (c instanceof made.Structure || c instanceof made.Code) throw new NotHanded("it hands an effect a structure or a function");
-    return given({ k: w.k }, c, "any", made) as unknown as V;
+    if (c instanceof made.Code) throw new NotHanded("it hands an effect a function");
+    // The entries of a structure are worked out here, in their order, before the effect is performed: one that performs does so first, and one that refuses or waits leaves the effect undone.
+    return given({ k: w.k, whole: w.lent!.structure, had }, c, "any", made) as unknown as V;
   });
   const r = w.lent.perform(by, given_);
   if (r === undefined) throw new NotHanded("the answer of an effect is the machine's to tell");
@@ -784,6 +786,11 @@ function codeOf(it: PutOff, made: Made): CodeValue | undefined {
 }
 /** Those that are not compiled. */
 const none = new WeakSet<CodeValue>();
+/**
+ * What a value that was put off could not be worked out without, though nothing in that waits: until the machine has worked it out, there is no use in trying again. Each value of a chain may be asked for
+ * by itself, and would go down the whole chain to it.
+ */
+const lacks = new WeakMap<PutOff, Lazy>();
 /** Works out what was given back put off by a call before. The machine is to do it where it is not compiled. What it reads is told to `reads`, and not to those of `made`: a structure that is kept may be read in a call of other code than the one it was taken for. */
 function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
   const { working } = made.world;
@@ -791,6 +798,11 @@ function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
   if (x !== undefined) return x;
   const code = isBlocked(it) ? undefined : codeOf(it, made);
   if (code === undefined) throw new NotWorkedOut(blocked.get(it)?.needs ?? it, made);
+  const without = lacks.get(it);
+  if (without !== undefined) {
+    if (settled(without) === undefined) throw new NotWorkedOut(without, made);
+    lacks.delete(it);
+  }
   reads.read(code);
   // It may be read sooner than the machine would read it, and so is to perform nothing.
   const { hush } = made.world;
@@ -802,6 +814,7 @@ function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
     x = code.code(...it.call!.given.map((a) => waiting(a, made, reads)));
   } catch (e) {
     hush.n--;
+    if (e instanceof NotWorkedOut && !waitsOrPerforms(e.value) && !copies.has(e.value)) lacks.set(it, e.value);
     throw waitsIn(it, e, made, hold);
   }
   hush.n--;
@@ -811,7 +824,7 @@ function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
 /** Once a call is told, what it worked out of what was put off is the value of that. The machine is given it when it asks. */
 function workedNow(w: World, made: Made): void {
   if (w.working.size === 0) return;
-  const to: Asked = { ...w.asked as Asked, had: new Map(), rests: groundsOf(made) };
+  const to: Asked = { ...w.asked as Asked, had: new Map(), inTurn: true, rests: groundsOf(made) };
   for (const [it, x] of w.working) it.worked = () => {
     it.worked = undefined;
     let v: V;
@@ -923,7 +936,7 @@ function contentTaken(v: V | undefined, kind: Kind, made: Made, reads: Reads): u
 }
 
 /** Who is answered: a host, or the machine, which gives how it makes a structure. */
-interface Asked { readonly k: Kernel; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[]; /** In code for deep recursion: the structures already given back in this answer. */ readonly had?: Map<unknown, Value>; /** What it all rests on, where that is not what the call now answered read. */ readonly rests?: readonly Rest[] }
+interface Asked { readonly k: Kernel; /** Makes a structure of what an effect is given: all of it is worked out, each entry in full before the next, as on the machine, for any may perform. */ readonly whole?: (entries: Struct["entries"]) => Struct; readonly structure?: (entries: Struct["entries"]) => Struct; /** What was put off and is given back so in this answer, by what evaluates it, and each function made in compiled code. */ readonly off?: Map<Evaluates | CodeValue, V>; /** Those whose scope is still to be made. In a loop one reads the next without end, and so they are not made inside each other. */ readonly todo?: (() => void)[]; /** The structures already given back in this answer: one may stand in it in more places than could be gone through. */ readonly had?: Map<unknown, Value>; /** In code for deep recursion: those inside a structure are given back before it, and not within it. */ readonly inTurn?: boolean; /** What it all rests on, where that is not what the call now answered read. */ readonly rests?: readonly Rest[] }
 /** Makes the scopes that are still to be made, and gives the answer. */
 const finished = <T>(to: Asked, x: T): T => {
   for (let next = to.todo?.pop(); next !== undefined; next = to.todo?.pop()) next();
@@ -1006,6 +1019,11 @@ function scopeOf(to: Asked, { left, values }: Leave, made: Made, it?: PutOff): S
 function given(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   const { had } = to;
   if (had === undefined || !(x instanceof made.Structure || x instanceof made.Carrying)) return givenNew(to, x, kind, made);
+  if (to.inTurn !== true) {
+    const v = had.get(x) ?? givenNew(to, x, kind, made);
+    had.set(x, v);
+    return v;
+  }
   const waits: unknown[] = [x];
   const met = new Set<unknown>();
   while (waits.length > 0) {
@@ -1038,7 +1056,7 @@ function givenNew(to: Asked, x: unknown, kind: Kind, made: Made): Value {
   // A constant goes back as its name: what that is tied to was worked out here, and not yet there.
   if (from !== undefined) return structure === undefined && ((from as unknown) instanceof NameRef || (from as unknown) instanceof Lazy) ? k.current(k.evaluate(from).value) : from;
   const entry = (e: unknown): V => entryGiven(to, e, made);
-  const built = (entries: Struct["entries"]): Struct => (structure ?? ((all) => new Struct(all)))(entries);
+  const built = (entries: Struct["entries"]): Struct => (structure ?? to.whole ?? ((all) => new Struct(all)))(entries);
   if (made.fields && x instanceof made.Carrying) {
     const content = settled(given(to, x.value, "any", made) as unknown as V);
     // Bits were made here. A structure may be one that was handed over, which does not carry what this does.
@@ -1283,7 +1301,7 @@ export function entry(k: Kernel, fn: Fn, lent: Lent, alone: boolean, loud = fals
   const codeIn = (m: Made): CodeValue["code"] => (shared === undefined ? m.value : m.closed(...shared.own.map((v) => waiting(v, m, m.reads)))).code;
   // The machine has counted the call itself, so entering the function is free.
   return (args, steps, turn) => answered(w, versions, how, shared === undefined ? args : [...args, ...shared.own], steps + 1, (m) => {
-    const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [], had: m.deep ? new Map() : undefined };
+    const to: Asked = { k, structure: lent.structure, off: new Map(), todo: [], had: new Map(), inTurn: m.deep };
     w.asked = to;
     let x: unknown;
     try {
@@ -1309,7 +1327,7 @@ export function compile(k: Kernel, f: Value): Compiled | NotCompiled {
 
   const call = (args: readonly Value[], limits?: Limits): Answer => {
     const r: Outcome<Value> = args.length !== params.length ? { why: "the number of arguments" }
-      : answered(w, versions, { loud: false, late: false }, [], limits?.steps ?? Infinity, (m, funcs) => given({ k, had: m.deep ? new Map() : undefined }, m.run(...args.map((a, i) => taken(a as unknown as V, funcs[0].params[i], m, m.reads))), funcs[0].result, m));
+      : answered(w, versions, { loud: false, late: false }, [], limits?.steps ?? Infinity, (m, funcs) => given({ k, had: new Map(), inTurn: m.deep }, m.run(...args.map((a, i) => taken(a as unknown as V, funcs[0].params[i], m, m.reads))), funcs[0].result, m));
     if ("value" in r) return { value: r.value, refuted: false, ended: "complete", by: r.by };
     if ("spent" in r) return { value: k.expression(f, [...args]), refuted: false, ended: "limit", by: r.by };
     const on = k.evaluate(k.expression(f, [...args]), limits);
