@@ -6,8 +6,8 @@ import { CellV, Expr, Fn, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, 
 const quiet = new WeakSet<object>();
 /**
  * True where working a value out may perform an effect, or wait: an effect or an unfilled cell is reached from it.
- * Working it out for compiled code would end there, and what was done until then would be done again. Where this
- * misses one, the machine still performs nothing out of its order: that costs time and no more.
+ * Working it out for compiled code would end there, and what was done until then would be done again. The machine
+ * still performs nothing out of its order where this misses one, but `calledHere` in index.ts rests on it: what it looks into there is to perform nothing.
  */
 export function mayPerform(root: V): boolean {
   const met = new Set<object>();
@@ -32,6 +32,7 @@ export function mayPerform(root: V): boolean {
     }
     // Another part of the program is working it out, and may be waiting: what is written there may not tell.
     if (v instanceof Lazy && v.busy && !v.done) return true;
+    if (v instanceof Fn || v instanceof Struct) for (const x of v.fields?.values() ?? []) toRead.push([x, scope]);
     if (v instanceof Lazy) toRead.push(v.done ? [v.value, undefined] : [v.written, v.scope]);
     else if (v instanceof CellV) {
       if (!v.filled) return true;

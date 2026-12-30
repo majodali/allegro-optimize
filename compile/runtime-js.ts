@@ -53,12 +53,12 @@ function stops() { return ++STOP.n === STOP.at || SAID.n > ${RELIEF}; }
 // What only the machine can evaluate.
 function L() { throw LATE; }
 // What is worked out in it performs nothing: \`perform\`, in index.ts, then gives the call back to the machine. That is so of what
-// is put in a structure or handed to a function that is a value, as whoever reads it takes it for pure.
-function quietly(f) { HUSH.n++; try { return f(); } finally { HUSH.n--; } }
+// is put in a structure or handed to a function that is a value, as whoever reads it takes it for pure. \`told\`: it came to nothing in one.
+function quietly(f) { HUSH.n++; try { return f(); } catch (e) { HUSH.told = true; throw e; } finally { HUSH.n--; } }
 function hushed(t) {
   if (!(t instanceof Thunk) || t.v !== undefined) return t;
   const { f, d } = t;
-  const it = new Thunk((w) => w ? (t.v !== undefined ? t.v : f) : quietly(() => force(t)), d === undefined ? undefined : function* () { if (t.v !== undefined) return t.v; HUSH.n++; try { return yield t; } finally { HUSH.n--; } });
+  const it = new Thunk((w) => w ? (t.v !== undefined ? t.v : f) : quietly(() => force(t)), d === undefined ? undefined : function* () { if (t.v !== undefined) return t.v; HUSH.n++; try { return yield t; } catch (e) { HUSH.told = true; throw e; } finally { HUSH.n--; } });
   // What the machine handed over is given back as it was. It may wait, and whoever reads it does not know that.
   it.from = t.from;
   return it;
@@ -324,7 +324,7 @@ function look(x) {
 // after. Nothing may need it, so it is given few steps, and stays put off where they do not do, or it refuses or decides a claim.
 function attempt(x) {
   if (x.hard) return undefined;
-  const { n, most, at } = CALLS, waiting = WAITING.n, hush = HUSH.n, { uses, forks, from } = HOLD;
+  const { n, most, at } = CALLS, waiting = WAITING.n, hush = HUSH.n, told = HUSH.told, { uses, forks, from } = HOLD;
   try {
     FUEL.attempt(() => { force(x); });
   } catch (e) {
@@ -332,6 +332,7 @@ function attempt(x) {
     x.hard = true;
     WAITING.n = waiting;
     HUSH.n = hush;
+    HUSH.told = told;
     [HOLD.uses, HOLD.forks, HOLD.from] = [uses, forks, from];
   }
   CALLS.n = n;

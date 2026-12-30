@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 229 of 229 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 236 of 236 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -62,6 +62,9 @@ nothing performs none again, and compares them. A loop that writes at each turn 
 In programs that wait (`timer`, `http`) compiled code does what stands around each wait (2026-12-29, `compile/EFFECTS.md`, "Values that wait"). Only the machine waits: compiled code stops before one, or names the value it waits for and is asked again. Work of some size between waits takes about a
 fifth of the machine's time. Loops that do next to nothing at each turn take about as long as on the machine, or down to half (2026-12-30, same file, "Long chains"): the machine holds only the values of a chain that wait. **Where each turn waits and the value is needed only at the end, they still take up to 1.5 times as long.**
 
+What performs or waits inside a structure, or is handed to a function that is a value, stays in compiled code too (2026-12-30, same file, "In structures and functions that are values"): such programs that write take about a tenth of the machine's time. A call that meets one is run again as `wary` code,
+which takes no entry and no parameter for pure.
+
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
@@ -74,7 +77,8 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - A loop still piles up where its first state takes more than about 130,000 steps, or decides a claim (`compile/README.md`, "Functions handed over"). An entry of its state that is never needed and refuses or does not end piles up too: about 0.4 of the machine's time.
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
 - After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).
-- What performs and is put in a structure, or handed to a function that is a value, sends the call back to the machine (`compile/EFFECTS.md`, "What still goes to the machine").
+- What performs and is put in a structure, or handed to a function that is a value, still sends the call back to the machine where the call meets fields.
+- The report of a claim may leave out a wait that was started within it and that it does not need (1 in about 4,300 random programs; `compile/EFFECTS.md`, "In structures and functions that are values").
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.

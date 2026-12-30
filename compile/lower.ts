@@ -277,9 +277,9 @@ export const PERFORMS = "it performs an effect";
  * body where that may perform an effect or wait ("rest" in ir.ts). It tells which claims are counted as ones that wait.
  * `loud`: they perform effects themselves (EFFECTS.md, "Performing effects in compiled code"), and what is evaluated keeps the machine's order. Only effects that
  * answer at once: what else is not compiled is left to the machine where it is needed ("late" in ir.ts). `waiting`: the parameters of the first that may
- * perform, or wait, when they are evaluated.
+ * perform, or wait, when they are evaluated. `wary`: so may what is read in a structure, and what a function that is a value is given.
  */
-export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false, waiting: readonly number[] = []): readonly Func[] {
+export function lower(k: Kernel, root: Fn, fields = false, handed = false, counting = false, leaving: false | ((claim: Expr) => boolean) = false, loud = false, waiting: readonly number[] = [], wary = false): readonly Func[] {
   const funcs: Func[] = [];
   const rests = new Set<object>();
   const value = (v: V): V => seenThrough(v, (r) => void rests.add(r));
@@ -993,6 +993,7 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   for (const f of funcs) {
     f.fields = fields;
     f.loud = loud;
+    f.wary = wary;
     if (!counting) continue;
     const left = (from: readonly [V, Env | undefined] | undefined): ReturnType<typeof partLeft> => {
       try {

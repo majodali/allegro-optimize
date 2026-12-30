@@ -256,6 +256,8 @@ left to wait, for which no program was found. About 900 more programs that write
 
 Values that wait (`waits.test.ts`, `EFFECTS.md`): of 30 faults, 14 are caught.
 
+What performs in structures and functions that are values (`structures.test.ts`, `EFFECTS.md`): of 22 faults, 11 are caught.
+
 Values given back put off (`off.test.ts`, `EFFECTS.md`): of 23 faults, 18 are caught, five of them by tests added for it. Of the other five, three take away safeguards or change nothing, one is
 checked a second time, and one only makes compiled code be left alone more often. Before that a program made at random found a mistake: a claim that did not name all it rests on. After it
 was mended, about 1,300 more such programs agreed on lines, ends and claims.

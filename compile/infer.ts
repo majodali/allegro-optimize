@@ -59,6 +59,8 @@ export function mayPerform(n: Node, f: Func): boolean {
     case "call": return n.callee.performs;
     // What stands in them is put off, and performs nothing when it is worked out (`quietly` in runtime-js.ts).
     case "function": case "structure": case "constant": return false;
+    // An entry is worked out where it is read.
+    case "get": return f.wary || partsOf(n).some((x) => mayPerform(x, f));
     case "apply": case "spread": return f.loud;
     case "put": return n.args.slice(0, 2).some((x) => mayPerform(x, f));
     case "write": case "stop": return mayPerform(n.args[0], f);
@@ -165,6 +167,10 @@ export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): 
 }
 /** What may perform, from "nothing" up, until nothing changes. */
 function findPerforming(funcs: readonly Func[]): void {
+  // Who calls a function that is a value is not all known.
+  for (const f of funcs) if (f.wary) each(f, (n) => {
+    if (n.op === "function") for (let i = 0; i < n.func.arity; i++) n.func.performing.add(i);
+  });
   for (let changed = true; changed; ) {
     changed = false;
     for (const f of funcs) {

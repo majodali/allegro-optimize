@@ -198,7 +198,8 @@ interface World {
   /** The structures of the kernel compiled code has met, for each way of holding an integer, with fields or not. */
   readonly kept: Record<Kin, Record<Mode, WeakMap<Struct, Kept>>>;
   /** More than 0 while something is worked out that is to perform nothing. */
-  readonly hush: { n: number };
+  /** `told`: something in it came to nothing where whoever reads it took it for pure. */
+  readonly hush: { n: number; told: boolean };
   /** The effects performed or met again in this run, and what they rest on. */
   readonly said: { n: number; readonly rests: Set<Rest> };
   /** The places this run may have stopped at so far, and the one it is to stop at ("stop" in ir.ts). */
@@ -208,17 +209,17 @@ interface World {
   readonly handed: Record<Kin, WeakMap<Fn, Partial<Record<Mode, CodeValue>>>>;
 }
 /** Code that meets fields or not, and that performs or not: a value made for one is not another's. */
-type Kin = "plain" | "fields" | "plain loud" | "fields loud";
-const kinOf = ({ fields, loud }: Pick<Made, "fields" | "loud">): Kin => `${fields ? "fields" : "plain"}${loud ? " loud" : ""}`;
+type Kin = "plain" | "fields" | "plain loud" | "fields loud" | "plain wary";
+const kinOf = ({ fields, loud, wary }: Pick<Made, "fields" | "loud" | "wary">): Kin => (wary ? "plain wary" : `${fields ? "fields" : "plain"}${loud ? " loud" : ""}`);
 /** A function made in a body is another one at each call of that body. The first is compiled by itself, and those after it as one. */
 export const ALONE = 1;
 /** Where they cannot be compiled as one, so many of them are, each by itself, when the machine calls them. */
 export const INSTANCES = 4;
-const forKinds = <T>(make: () => T): Record<Kin, T> => ({ plain: make(), fields: make(), "plain loud": make(), "fields loud": make() });
+const forKinds = <T>(make: () => T): Record<Kin, T> => ({ plain: make(), fields: make(), "plain loud": make(), "fields loud": make(), "plain wary": make() });
 const worlds = new WeakMap<Kernel, World>();
 const worldOf = (k: Kernel): World => {
   let w = worlds.get(k);
-  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), working: new Map(), holding: [], tried: new WeakMap(), called: 0, lasting: { n: 0 }, shapes: new WeakMap(), probes: new WeakMap(), probed: new WeakMap(), hush: { n: 0 }, said: { n: 0, rests: new Set() }, stop: { n: 0, at: Infinity }, hold: { uses: 0, forks: 0, from: 0 }, kept: forKinds(() => ({ numbers: new WeakMap(), bigint: new WeakMap() })), handed: forKinds(() => new WeakMap()) }));
+  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), working: new Map(), holding: [], tried: new WeakMap(), called: 0, lasting: { n: 0 }, shapes: new WeakMap(), probes: new WeakMap(), probed: new WeakMap(), hush: { n: 0, told: false }, said: { n: 0, rests: new Set() }, stop: { n: 0, at: Infinity }, hold: { uses: 0, forks: 0, from: 0 }, kept: forKinds(() => ({ numbers: new WeakMap(), bigint: new WeakMap() })), handed: forKinds(() => new WeakMap()) }));
   return w;
 };
 const isPrimitive = (v: unknown): v is Prim | KernelPrim => v instanceof Prim || v instanceof KernelPrim;
@@ -241,6 +242,8 @@ interface Made extends Runtime {
   readonly fields: boolean;
   /** True where it may perform effects itself. */
   readonly loud: boolean;
+  /** True where what is read in a structure, or given to a function that is a value, may perform too. Such code meets no fields. */
+  readonly wary: boolean;
   /** The answer of an effect that gave an empty structure. */
   empty?: unknown;
   /** True for code for deep recursion. */
@@ -312,7 +315,7 @@ const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0, deep = fal
   const always = new Reads(false, counting);
   for (const r of funcs[0].rests) always.rests.add(r as Rest);
   const asked = (i: number): unknown => taken(funcs[i].asked as V, "any", made, always);
-  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave, lasting: w.lasting, HOLD: w.hold, STOP: w.stop, perform: (i: number, args: unknown[]) => performed(effects[i] as Prim, args, made) }), world: w, mode, fields: funcs[0].fields, loud: funcs[0].loud, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
+  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave, lasting: w.lasting, HOLD: w.hold, STOP: w.stop, perform: (i: number, args: unknown[]) => performed(effects[i] as Prim, args, made) }), world: w, mode, fields: funcs[0].fields, loud: funcs[0].loud, wary: funcs[0].wary, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
   return made;
 };
 
@@ -322,12 +325,12 @@ function performed(by: Prim, args: readonly unknown[], made: Made): unknown {
   if (w.fuel.trying) throw TOO_LONG;
   if (w.lent === undefined || w.hush.n > 0 || w.lasting.n > 0) throw new NotHanded("it performs an effect in a value that is put off");
   if (w.said.n >= MOST_SAID) throw new NotHanded("it performs too many effects");
-  const given_ = args.map((x) => {
+  const unsure = args.map((x) => {
     const c = made.fields && x instanceof made.Carrying ? x.value : x;
     if (c instanceof made.Structure || c instanceof made.Code) throw new NotHanded("it hands an effect a structure or a function");
     return given({ k: w.k }, c, "any", made) as unknown as V;
   });
-  const r = w.lent.perform(by, given_);
+  const r = w.lent.perform(by, unsure);
   if (r === undefined) throw new NotHanded("the answer of an effect is the machine's to tell");
   w.said.n++;
   w.said.rests.add(r.rest);
@@ -371,6 +374,8 @@ function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<Code
   const leaving = (why: unknown) => ({ code: (): never => { throw why; }, why });
   const { lent, instances } = made.world;
   const not = (why: string) => leaving(lent !== undefined && !made.loud && why.startsWith(PERFORMS) ? LOUD : new NotHanded(why));
+  /** Who calls it is not known here, and so is what it is given. */
+  const unsure = made.wary ? fn.params.map((_, i) => i) : [];
   if (lent !== undefined) {
     const written = lent.writtenOf(fn);
     const n = instances.get(written) ?? 0;
@@ -378,7 +383,7 @@ function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<Code
     if (n >= 4 * INSTANCES) return leaving(new NotHanded("it is made anew at each call"));
     const shared = n >= ALONE ? instanceOf(made.world, fn, lent) : undefined;
     if (shared !== undefined) {
-      const version = shared.versions(made.fields, made.loud);
+      const version = shared.versions(made.fields, made.loud, unsure, made.wary);
       if (typeof version === "string") return not(version);
       if (version.funcs[0].fields && !made.fields) return leaving(CARRIES);
       const at = (it[deep ? "madeDeep" : "made"] = version.in(made.mode, deep));
@@ -390,7 +395,7 @@ function compiledFor(fn: Fn, made: Made, it: CodeValue, deep = false): Pick<Code
   }
   let funcs: readonly Func[];
   try {
-    funcs = lower(made.world.k, fn, made.fields, true, lent !== undefined, false, made.loud);
+    funcs = lower(made.world.k, fn, made.fields, true, lent !== undefined, false, made.loud, unsure, made.wary);
   } catch (e) {
     if (!(e instanceof Unsupported)) throw e;
     return not(e.message);
@@ -533,6 +538,8 @@ function atHand(w: World, v: V): boolean {
   }
 }
 
+/** What `calledHere` made of the arguments of a call the machine has put off: the machine makes its own. Such a one is never waited for, as only the machine's may perform. */
+const copies = new WeakSet<Lazy>();
 /** Thrown where a value is needed that is not worked out. */
 class NotWorkedOut {
   /**
@@ -544,7 +551,7 @@ class NotWorkedOut {
   /** True where nothing is lost if the run is made again. */
   readonly clean: boolean;
   constructor(readonly value: Lazy, { world: w, loud, fields }: Made) {
-    this.clean = !fields && w.said.n === 0 && w.tally.size === 0 && w.lasting.n === 0;
+    this.clean = !fields && w.said.n === 0 && w.tally.size === 0 && w.lasting.n === 0 && !copies.has(value);
     this.alone = this.clean && loud && w.hush.n === 0 && w.hold.forks === 0;
     this.passed = w.hold.uses === 0;
   }
@@ -565,6 +572,8 @@ const isBlocked = (it: PutOff): boolean => {
   blocked.delete(it);
   return false;
 };
+/** The places of those that may wait, or perform, when they are worked out. A function that is worked out does neither, whatever a call of it does. */
+const mayWait = (args: readonly V[]): number[] => args.flatMap((a, i) => (waitsOrPerforms(a) && !(settled(a) instanceof Fn) ? [i] : []));
 const waitsOrPerforms = (v: V): boolean => (v instanceof PutOff && isBlocked(v)) || mayPerform(v);
 /** So many functions made of one as written are given one. */
 const PROBED = 4;
@@ -654,7 +663,8 @@ function calledHere(it: Lazy, made: Made, reads: Reads): unknown {
   const { world: w } = made;
   const x: V = it.value;
   const n = w.tried.get(it) ?? 0;
-  if (!(x instanceof Expr) || n >= TRIES || w.lasting.n > 0) throw new NotWorkedOut(it, made);
+  // What this makes of the call is not what the machine will make of it: were anything in that to perform, it would be performed here and there.
+  if (!(x instanceof Expr) || n >= TRIES || w.lasting.n > 0 || waitsOrPerforms(it)) throw new NotWorkedOut(it, made);
   w.tried.set(it, n + 1);
   const { scope } = it;
   const by = x.fn instanceof NameRef ? w.lent?.named(x.fn.sym, x.fn.scope) : undefined;
@@ -662,6 +672,7 @@ function calledHere(it: Lazy, made: Made, reads: Reads): unknown {
   if (!(fn instanceof Fn) || fn.fields !== undefined || fn.params.length !== x.args.length) throw new NotWorkedOut(it, made);
   const args = x.args.map((a) => {
     const v = a instanceof Param ? scope.params?.get(a) : a instanceof Expr || a instanceof Struct ? new Lazy(a, scope) : a;
+    if (v instanceof Lazy && v !== a && !(a instanceof Param)) copies.add(v);
     if (v === undefined) throw new NotWorkedOut(it, made);
     return waiting(v, made, reads);
   });
@@ -801,6 +812,9 @@ function taken(v0: V, kind: Kind, made: Made, reads: Reads): unknown {
 function takenNew(v0: V, v: V | undefined, kind: Kind, made: Made, reads: Reads): unknown {
   if (v === undefined) {
     const it = unsettled(v0);
+    // A name of a function that nothing has read yet: looking it up performs nothing, whatever the function does.
+    const found = kind === "any" && it?.value instanceof NameRef ? made.world.lent?.named(it.value.sym, it.value.scope) : undefined;
+    if (found !== undefined) return takenNew(v0, settled(v0, reads) ?? found, kind, made, reads);
     // A constant is kept for all calls, also where this one comes to nothing, and so what it reads is the machine's to work out.
     if (it instanceof PutOff && it.call !== undefined && kind === "any" && made.world.lasting.n === 0) return workedOut(it, made, reads);
     if (it !== undefined && kind === "any" && made.world.fuel.trying) return calledHere(it, made, reads);
@@ -938,7 +952,8 @@ function scopeOf(to: Asked, { left, values }: Leave, made: Made, it?: PutOff): S
     if (x === undefined) return undefined;
     // What evaluates a name may have done so: then it gives a value, which rests on what this call read as any other does.
     const v = typeof x === "function" ? putOff(to, x as Evaluates, made) : entryGiven(to, x, made);
-    return rests.length === 0 || (v instanceof Lazy && !v.done) || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
+    // A name, or an expression, is still to be worked out, and may perform: it is not to be taken for done.
+    return rests.length === 0 || (v instanceof Lazy && !v.done) || v instanceof NameRef || v instanceof Expr || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
   });
   const fn = it === undefined || read.includes(undefined) ? undefined : left.closed?.((part, scope, but) => made.world.lent!.tie(part as V, scope as ScopeV, but as ReadonlySet<Sym>));
   if (it !== undefined && fn !== undefined) it.call = { fn: fn as Fn, given: read as V[] };
@@ -1014,14 +1029,14 @@ function givenNew(to: Asked, x: unknown, kind: Kind, made: Made): Value {
 
 /** The functions compiled: for values that carry no fields, or for any. A string is why they are not. `in`: for a way of holding an integer, and for deep recursion or not. */
 interface Version { readonly funcs: readonly Func[]; readonly in: (mode: Mode, deep: boolean) => Made }
-/** `loud`: as code that may perform effects. `waiting`: the parameters given what may perform or wait, in such code. */
-type Versions = (fields: boolean, loud: boolean, waiting?: readonly number[]) => Version | string;
+/** `loud`: as code that may perform effects. `waiting`: the parameters given what may perform or wait, in such code. `wary`: as `lower` has it. */
+type Versions = (fields: boolean, loud: boolean, waiting?: readonly number[], wary?: boolean) => Version | string;
 /** Each version, compiled when first asked for. `last`: how many parameters at the end are what an instance has of its own. `leaving`: as `lower` has it. */
 const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0, leaving = false): Versions => {
   const all = new Map<string, Version | string>();
-  const compiled = (fields: boolean, loud: boolean, waiting: readonly number[]): Version | string => {
+  const compiled = (fields: boolean, loud: boolean, waiting: readonly number[], wary: boolean): Version | string => {
     try {
-      const funcs = lower(w.k, fn, fields, handed, w.lent !== undefined, leaving && (w.lent?.waits ?? false), loud, waiting);
+      const funcs = lower(w.k, fn, fields, handed, w.lent !== undefined, leaving && (w.lent?.waits ?? false), loud, waiting, wary);
       const made: Partial<Record<Mode | `${Mode} deep`, Made>> = { numbers: make(w, funcs, "numbers", last) };
       return { funcs, in: (mode, deep) => (made[deep ? `${mode} deep` as const : mode] ??= make(w, funcs, mode, last, deep)) };
     } catch (e) {
@@ -1031,12 +1046,12 @@ const versionsOf = (w: World, fn: Fn, handed: boolean, last = 0, leaving = false
       throw e;
     }
   };
-  return (fields, loud, waiting = []) => {
-    const of = (fields: boolean): string => `${fields} ${loud} ${waiting}`;
+  return (fields, loud, waiting = [], wary = false) => {
+    const of = (fields: boolean): string => `${fields} ${loud} ${waiting} ${wary}`;
     let v = all.get(of(fields));
     if (v === undefined) {
       if (all.size >= MOST_VERSIONS) return "it is called in too many ways";
-      all.set(of(fields), (v = compiled(fields, loud, waiting)));
+      all.set(of(fields), (v = compiled(fields, loud, waiting, wary)));
     }
     // A function that handles fields itself was compiled for them the first time.
     if (!fields && typeof v !== "string" && v.funcs[0].fields) all.set(of(true), v);
@@ -1054,7 +1069,7 @@ const MAY_REST = "it may rest on an assumption, a sample or a limit";
 export const TOO_DEEP = "the host's stack ran out";
 type Outcome<T> = { readonly value: T; readonly by: Mode; readonly steps: number; /** True where something in it goes back put off. */ readonly off: boolean } | { readonly needs: Lazy; /** Where it may wait: as `NotWorkedOut` has it. */ readonly alone?: { readonly passed: boolean } } | { readonly why: string } | { readonly spent: true; readonly by: Mode };
 /** `loud`: a function reaches an effect. `late`: it was given what may perform or wait, and so what it is given is looked at from now on. */
-interface How { loud: boolean; late: boolean; /** What it was given that may wait did not fit on the host's stack: such values are often made one of the other. */ deep?: boolean }
+interface How { loud: boolean; late: boolean; /** What was put in a structure or handed to a function that is a value performed or waited: it is run as code that is wary of that, where there is such. */ wary?: boolean; /** What it was given that may wait did not fit on the host's stack: such values are often made one of the other. */ deep?: boolean }
 /**
  * Runs a version in each way of holding an integer it takes, and the one for fields where a value carries some.
  * Each run may take this many steps. Those of a run that answers nothing are only told to the machine. Where one that may stop comes to nothing, it runs again up to
@@ -1062,11 +1077,12 @@ interface How { loud: boolean; late: boolean; /** What it was given that may wai
  */
 function answered<T>(w: World, versions: Versions, how: How, args: readonly V[], steps: number, run: (made: Made, funcs: readonly Func[]) => T, turn = 0, fn?: Fn): Outcome<T> {
   let fields = false;
-  let waiting: readonly number[] = how.late ? args.flatMap((a, i) => (waitsOrPerforms(a) ? [i] : [])) : [];
+  let waiting: readonly number[] = how.late ? mayWait(args) : [];
   let loud = how.loud || waiting.length > 0;
-  let version = versions(false, loud, waiting);
+  let wary = how.wary === true;
+  let version = versions(false, loud, waiting, wary);
   // Where it cannot be compiled for what may wait, it may still answer without that.
-  if (typeof version === "string" && waiting.length > 0) version = versions(false, (loud = how.loud), (waiting = []));
+  if (typeof version === "string" && waiting.length > 0) version = versions(false, (loud = how.loud), (waiting = []), wary);
   let at = Infinity;
   let deep = w.deep ?? (waiting.length > 0 && how.deep === true);
   let made!: Made;
@@ -1080,6 +1096,7 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
       w.off = false;
       made.reads.clear();
       w.hush.n = w.said.n = 0;
+      w.hush.told = false;
       w.said.rests.clear();
       w.lent?.again();
       [w.stop.n, w.stop.at] = [0, at];
@@ -1095,8 +1112,17 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
     } catch (e) {
       if (e === SPENT) return { spent: true, by: mode };
       w.lent?.wasted(w.fuel.used);
+      // Something performed or waited where it is taken for pure. It is run again as code that takes nothing for that.
+      if (w.hush.told && how.wary === undefined && !fields && w.lent !== undefined && (e === LATE || e instanceof NotHanded || (e instanceof NotWorkedOut && waitsOrPerforms(e.value)))) {
+        const to = versions(false, true, waiting, true);
+        how.wary = typeof to !== "string" && !to.funcs[0].fields;
+        if (how.wary) {
+          [version, at, wary, loud] = [to, Infinity, true, (how.loud = true)];
+          continue;
+        }
+      }
       if (e === INEXACT) mode = "bigint";
-      else if (e === CARRIES) [version, at] = [versions((fields = true), loud, waiting), Infinity];
+      else if (e === CARRIES) [version, at, wary] = [versions((fields = true), loud, waiting), Infinity, false];
       // Nothing was performed yet. From now on it is run as code that may.
       else if (e === LOUD) {
         version = versions(fields, true, waiting);
@@ -1106,8 +1132,8 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
       // It is given what may perform or wait: that is handed on as it is, up to where it is needed.
       else if (e instanceof NotWorkedOut && !how.late && w.lent !== undefined && waitsOrPerforms(e.value)) {
         how.late = loud = true;
-        waiting = args.flatMap((a, i) => (waitsOrPerforms(a) ? [i] : []));
-        version = versions(fields, true, waiting);
+        waiting = mayWait(args);
+        version = versions(fields, true, waiting, wary);
         if (typeof version === "string") return { needs: e.value };
       }
       else if (e instanceof RangeError && !deep) {

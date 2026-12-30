@@ -318,9 +318,9 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   const handed = (callee: Func, i: number, a: Node, held: Held): string => (callee.lazy.has(i) ? put(a, held) : expr(a, callee.params[i], held));
 
   /** An expression nothing may need: its value where that is at hand, and otherwise what evaluates it. */
-  /** What is put in a structure, or handed to a function not known here, may be read where the machine reads it later: evaluating it is to perform nothing. */
+  /** What is put in a structure, or handed to a function not known here, may be read where the machine reads it later: evaluating it is to perform nothing, but where all code is wary of that. */
   const quiet = (n: Node, held: Held): string => {
-    if (!f.loud || !mayPerform(n, f)) return put(n, held);
+    if (!f.loud || f.wary || !mayPerform(n, f)) return put(n, held);
     const code = put(n, held);
     return `hushed(${code})`;
   };

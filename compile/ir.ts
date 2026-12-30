@@ -119,6 +119,8 @@ export class Func {
   itself: Left | undefined = undefined;
   /** True where the functions compiled together perform effects themselves (`loud` in lower.ts): then a call of a function worked out at a run may too. */
   loud = false;
+  /** True where, in such code, what is read in a structure or given to a function used as a value may perform too (`wary` in lower.ts). */
+  wary = false;
   /** True where evaluating its body may perform. */
   performs = false;
   /** The parameters that may perform when they are evaluated, by place: they are handed over put off. */

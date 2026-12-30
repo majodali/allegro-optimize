@@ -205,7 +205,7 @@ After an effect a run may still come to nothing: a refutation, an integer too la
 - **Compiled in two ways** (`loud` in `lower.ts`). A function that reaches an effect is compiled as code that may perform. Another is compiled as before; if it is handed one that performs, the call is
   run again, before anything was performed, as code that may.
 - **In code that may perform** (`infer.ts`): nothing that is needed only after an effect is worked out before it. What performs is evaluated where it is needed and not before. A call of a function that is a value is taken to perform.
-- **What is put in a structure, or handed to a function that is a value**, is taken for pure by whoever reads it. If it performs, the call goes to the machine (`hushed` in `runtime-js.ts`).
+- **What is put in a structure, or handed to a function that is a value**, is at first taken for pure by whoever reads it. If it performs, the call is run again as code that takes nothing for pure ("In structures and functions that are values", below).
 - **Only what is said to answer at once** is performed so: `atOnce` in the declaration of a primitive, which `output.write` has.
 
 ### What it brings
@@ -229,12 +229,52 @@ An effect takes about 10 microseconds in a long loop. In the fourth row about 40
 None of these is built or tried.
 
 - **The wait itself**, always (see "Values that wait"). What is around it is compiled.
-- **A value that performs, put in a structure or handed to a function that is a value.** Its reader would have to be compiled as one whose parameters or entries may perform.
+- **A value that performs, put in a structure or handed to a function that is a value, in a call that meets fields.** Without fields it is compiled ("In structures and functions that are values").
 - **An argument the machine has put off that may perform**, where the machine has something else to do meanwhile: then it evaluates the call. Else it works the argument out and asks again.
 - **An effect given a structure or a function.** The entries have to be worked out in full first.
 - **A claim's outcome as a value, `attempt`, and a run that is observed or sliced**, as before.
 
+### In structures and functions that are values
+
+**Built 2026-12-30.** `{x: told(i), y: 1}.x` performs where the entry is read, and in `via(f, told(i))` it is `f` that decides when. Who reads such a value is not known where it is made, so code that may perform took entries and
+arguments of that kind for pure, and gave the call back when one was not.
+
+Now there is a third way to compile a function, **wary** (`wary` in `lower.ts`): reading any entry may perform, and so may each parameter of a function used as a value. The rules for order are the same as for all that performs.
+`HUSH.told` in `runtime-js.ts` notes that a run came to nothing in such a value. The call is then run again as wary code (`answered` in `index.ts`), and from then on starts so. Effects performed before are met again, and their
+answers taken. All code of a run is wary or none is, as functions and structures are shared within it. Only programs that need it pay for it.
+
+A name of a function that nothing has looked up yet is now looked up where compiled code needs it (`takenNew`). It was taken for a value that may perform if the function does, and a loop that hands on such a function went back and forth with the machine at
+each turn.
+
+Whole programs of 500 turns, median of five runs, on one cloud computer. The last three wait at each turn, all others write a line.
+
+| Program | Machine | Before | Now |
+|---|---|---|---|
+| an entry performs, and is read | 211 ms | 86 ms | 18 ms |
+| a function reads that entry | 189 ms | 60 ms | 16 ms |
+| entries of a list perform | 208 ms | 122 ms | 16 ms |
+| what performs is handed to a function that is a value | 172 ms | 83 ms | 19 ms |
+| a fold with a function that writes | 179 ms | 365 ms | 28 ms |
+| what performs is given to a function that steps | 176 ms | 107 ms | 24 ms |
+| a loop hands on a function that writes, and does no more | 25 ms | 28 ms | 11 ms |
+| a loop hands on a function that puts what writes in a list | 216 ms | 91 ms | 16 ms |
+| an entry waits | 197 ms | 80 ms | 63 ms |
+| what waits is handed to a function that is a value | 491 ms | 120 ms | 114 ms |
+| a record made of a response | 199 ms | 77 ms | 75 ms |
+
+**Two faults were found on the way,** both in what was there before:
+
+- **A line was written up to three times.** To see whether a value is worth working out, compiled code may look into a call the machine has put off (`calledHere`), and makes values of its arguments for that. Where one performed, the machine was
+  asked for that copy, and performed it at each look. Now a call is not looked into if anything it reaches may perform (`reach.ts`), and the machine is never asked to wait for a copy. Each of the two is enough for that program.
+- **A line came too late.** A function handed over held a name that may perform, and gave it back as a value worked out. The machine went on to what stands after it.
+
 ### What is checked
+
+`structures.test.ts` has the programs above, both faults, and programs made at random that put what writes and waits in structures, lists and functions. About 4,300 more such programs,
+half of them with waits, were run in three ways each: lines, waits and ends were the machine's in all. In one the report of claims differed (below).
+Of 22 faults planted, 11 are caught. Of the other 11, two each take away one of the two guards against copies, of which one is enough. The rest only cost time, or changed nothing that a test shows.
+
+**Not the same as on the machine:** a claim may not be told to rest on a wait that was only started within it, and that it does not need: `x <- (z => z)(v)` where `v` waits and nothing reads `x`. It was so before. The claim is decided the same.
 
 `performs.test.ts`, and `effects.test.ts` with its programs made at random, each run both ways. About 1,200 such programs agreed with the machine in lines, their order, claims and how they end.
 Of 22 faults planted, 19 are caught, seven of them by tests added for it, and one of those tests found a loop that fell back to the machine for no reason. Of the other three, two take away safeguards (the look for room on the stack, and the end at 65,536 effects), and
