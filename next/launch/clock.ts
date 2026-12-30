@@ -57,15 +57,39 @@ export function virtualClock(): VirtualClock {
   let now = 0n;
   let asked = 0;
   let turning = false;
-  const waits: Array<{ readonly at: bigint; readonly order: number; readonly callback: () => void }> = [];
+  interface Wait { readonly at: bigint; readonly order: number; readonly callback: () => void }
+  /** A heap: each before the two at twice its place, plus one and plus two. A program may have many thousand waits open. */
+  const waits: Wait[] = [];
+  /** The earliest due; among those due at one time, the earliest asked. */
+  const before = (a: Wait, b: Wait): boolean => a.at < b.at || (a.at === b.at && a.order < b.order);
+  const put = (w: Wait): void => {
+    let i = waits.length;
+    for (let up = (i - 1) >> 1; i > 0 && before(w, waits[up]); up = (i - 1) >> 1) {
+      waits[i] = waits[up];
+      i = up;
+    }
+    waits[i] = w;
+  };
+  const first = (): Wait => {
+    const w = waits[0];
+    const last = waits.pop() as Wait;
+    const n = waits.length;
+    if (n === 0) return w;
+    let i = 0;
+    for (;;) {
+      let next = 2 * i + 1;
+      if (next + 1 < n && before(waits[next + 1], waits[next])) next++;
+      if (next >= n || !before(waits[next], last)) break;
+      waits[i] = waits[next];
+      i = next;
+    }
+    waits[i] = last;
+    return w;
+  };
   const answerNext = (): void => {
     turning = false;
     if (waits.length === 0) return;
-    // The earliest due; among those due at one time, the earliest asked.
-    let i = 0;
-    for (let j = 1; j < waits.length; j++)
-      if (waits[j].at < waits[i].at || (waits[j].at === waits[i].at && waits[j].order < waits[i].order)) i = j;
-    const [w] = waits.splice(i, 1);
+    const w = first();
     now = w.at;
     w.callback();
     turn();
@@ -77,7 +101,7 @@ export function virtualClock(): VirtualClock {
   };
   return {
     clock: (ms, callback) => {
-      waits.push({ at: now + ms, order: asked++, callback });
+      put({ at: now + ms, order: asked++, callback });
       turn();
     },
     now: () => now,

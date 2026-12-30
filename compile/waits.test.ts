@@ -173,6 +173,77 @@ test("what stands beside a chain of values that waits is found when the machine 
   }
 });
 
+test("a loop that waits at each turn costs the machine a question or two a turn, and no way down its chain", async () => {
+  const loops = {
+    "a wait in the sum": "    go(i - 1, (a + timer.wait(i)) % 1009)",
+    "one wait after the other": "    t = timer.wait(a % 5)\n    go(i - 1, (a * 7 + t) % 1009)",
+    "names between": "    t = timer.wait(i)\n    b = (a * 7 + t) % 1009\n    c = if b > 500 then b - 3 else b * 2 + t\n    go(i - 1, (c * 3 + b) % 1009)",
+  };
+  for (const [what, body] of Object.entries(loops)) {
+    const text = `${HEAD}go(i, a) => if i == 0 then a else\n${body}\nsay(go(1500, 1))`;
+    const [r, alone] = [await ran(text, "compiled"), await ran(text, "machine")];
+    assert.deepEqual(r.did, alone.did, what);
+    assert.ok(r.entered!.asked < (what === "names between" ? 3100 : 1600), `${what}: ${r.entered!.asked} calls`);
+    // Whoever goes down 1,500 values finds the host's stack too small.
+    assert.equal(r.deepened, 0, what);
+  }
+});
+
+test("names between a wait and what is needed at the end are what they are on the machine", async () => {
+  const tail = "    go(i - 1, ";
+  for (const [what, body] of [
+    ["one that two read", `    b = (a * 7 + t) % 1009\n${tail}(b + 1) % 1009, (e0 + b * 2) % 1009)`],
+    ["one that reads another", `    b = (a * 7 + t) % 1009\n    c = if b > 500 then b - 3 else b * 2 + t\n${tail}(c * 3 + b) % 1009, e0)`],
+    ["one that two values read, one of them through another", `    b = (a * 7 + t) % 1009\n    c = b * 2\n${tail}(c + 1) % 1009, (e0 + b) % 1009)`],
+    ["one read by a line too", `    b = (a * 7 + t) % 1009\n    if i % 5 == 0 then say(b) else 0\n${tail}(b * 3) % 1009, e0)`],
+    ["one of much work", `    b = w(30, a + t)\n${tail}(b * 3 + b) % 1009, e0)`],
+    ["one that decides a claim", `    b = sure(a + t)\n${tail}(b * 3 + b) % 1009, e0)`],
+    ["one that writes", `    b = told(a + t)\n${tail}(b * 3 + b) % 1009, e0)`],
+    ["one that is refused, and not needed", `    b = 1 / 0\n${tail}(if a < 5000 then a + t else b) % 1009, e0)`],
+    ["one that is refused in the end", `    b = 100 / (i - 3)\n${tail}(a + t + b) % 1009, e0)`],
+    ["one that a function in the value reads", `    b = a + t\n    f = x => x + b\n${tail}(f(2) + b) % 1009, e0)`],
+    ["a function that has a name of its own like it", `    b = a + t\n${tail}(((b) => b * 2)(b + 1) + b) % 1009, e0)`],
+    ["one that is another name", `    b = a\n    c = b\n${tail}(c * 2 + t) % 1009, e0)`],
+    ["one that reads a value of the program", `    b = a + base\n${tail}(b * 2 + t) % 1009, e0)`],
+    ["one with the name of a value of the program", `    top = a + base\n${tail}(top * 2 + t) % 1009, e0)`],
+    ["one that writes, and two read", `    b = told(a + t)\n${tail}(b * 3 + 1) % 1009, (e0 + b) % 1009)`],
+    ["one that decides a claim, and two read", `    b = sure(a + t)\n${tail}(b * 3 + 1) % 1009, (e0 + b) % 1009)`],
+    ["one in a structure", `    b = a + t\n${tail}{x: b, y: 1}.x % 1009, e0)`],
+  ] as const) {
+    for (const wait of ["timer.wait(i % 4)", "if i % 7 == 0 then timer.wait(i % 4) else i"]) {
+      try {
+        await agree(`base = w(5, 3)\ntop = 77\ntold(x) =>\n  say(x)\n  x\nsure(x) =>\n  claim(x >= 0)\n  x\ngo(i, a, e0) => if i == 0 then a + e0 else\n    t = ${wait}\n${body}\nsay(go(40, 1, 2))`, 1.5, 600);
+      } catch (e) {
+        throw new Error(`${what}, ${wait}: ${(e as Error).message}`, { cause: e });
+      }
+    }
+  }
+});
+
+test("the clock that runs no real time answers in the order the waits fall due, and those due together as they were asked", async () => {
+  const below = chance(7);
+  const { clock, now, pending } = virtualClock();
+  const [open, came]: [{ at: bigint; n: number }[], number[]] = [[], []];
+  let n = 0;
+  await new Promise<void>((done) => {
+    const ask = (): void => {
+      const it = { at: now() + BigInt(below(20)), n: n++ };
+      open.push(it);
+      clock(it.at - now(), () => {
+        const [next] = open.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : a.n - b.n));
+        assert.deepEqual([it, now()], [next, it.at]);
+        came.push(it.n);
+        open.shift();
+        for (let more = below(3); more > 0 && n < 600; more--) ask();
+        assert.equal(pending(), open.length);
+        if (open.length === 0) done();
+      });
+    };
+    for (let i = 0; i < 200; i++) ask();
+  });
+  assert.equal(came.length, n);
+});
+
 test("many that wait at once cost each the same", async () => {
   // The launcher once went through all of them at each answer.
   const took = async (n: number): Promise<number> => {

@@ -15,7 +15,7 @@ import { PutOff, Remaining, type Lent } from "../next/kernel/machine-enter.js";
 import { Bits, CellV, Fn, Expr, KernelPrim, Lazy, NameRef, Param, Prim, Quoted, ScopeV, Struct, Sym, type V } from "../next/kernel/values.js";
 import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
-import { asProbe, givesOf } from "./infer.js";
+import { asProbe, givesOf, surelyMeets } from "./infer.js";
 import { Binding as Name, Unsupported, type Func, type Kind, type Left, type Node } from "./ir.js";
 import { mayPerform } from "./reach.js";
 import { bytesText, callingOf, droppedByAll, lower, NAMES, PERFORMS, PRIMITIVE_RESTS } from "./lower.js";
@@ -248,6 +248,7 @@ interface Made extends Runtime {
   empty?: unknown;
   /** True for code for deep recursion. */
   readonly deep: boolean;
+  readonly funcs: readonly Func[];
   readonly run: (...args: unknown[]) => unknown;
   /** The first function as a value. */
   readonly value: CodeValue;
@@ -315,7 +316,7 @@ const make = (w: World, funcs: readonly Func[], mode: Mode, last = 0, deep = fal
   const always = new Reads(false, counting);
   for (const r of funcs[0].rests) always.rests.add(r as Rest);
   const asked = (i: number): unknown => taken(funcs[i].asked as V, "any", made, always);
-  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave, lasting: w.lasting, HOLD: w.hold, STOP: w.stop, perform: (i: number, args: unknown[]) => performed(effects[i] as Prim, args, made) }), world: w, mode, fields: funcs[0].fields, loud: funcs[0].loud, wary: funcs[0].wary, deep, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
+  const made: Made = { ...rt, ...new Function("RT", "HOST", text)(rt, { constants: symbols, sources, asked, lefts, Leave, lasting: w.lasting, HOLD: w.hold, STOP: w.stop, perform: (i: number, args: unknown[]) => performed(effects[i] as Prim, args, made) }), world: w, mode, fields: funcs[0].fields, loud: funcs[0].loud, wary: funcs[0].wary, deep, funcs, property: (s: Sym) => `$${w.symbols.number(s)}`, reads: new Reads(false, counting), always };
   return made;
 };
 
@@ -550,7 +551,8 @@ class NotWorkedOut {
   readonly passed: boolean;
   /** True where nothing is lost if the run is made again. */
   readonly clean: boolean;
-  constructor(readonly value: Lazy, { world: w, loud, fields }: Made) {
+  /** `early`: found before the run (`stopsAt`). */
+  constructor(readonly value: Lazy, { world: w, loud, fields }: Made, readonly early = false) {
     this.clean = !fields && w.said.n === 0 && w.tally.size === 0 && w.lasting.n === 0 && !copies.has(value);
     this.alone = this.clean && loud && w.hush.n === 0 && w.hold.forks === 0;
     this.passed = w.hold.uses === 0;
@@ -630,11 +632,47 @@ function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made): boo
     Object.assign(w.hold, hold);
   }
 }
+/** What a function surely comes to, worked out once. */
+const meets = new WeakMap<Func, ReturnType<typeof surelyMeets>>();
+const meetsOf = (f: Func): ReturnType<typeof surelyMeets> => {
+  let all = meets.get(f);
+  if (all === undefined) meets.set(f, (all = surelyMeets(f)));
+  return all;
+};
+/** True where what was put off is known to come to what only the machine can evaluate, whatever it is given, or is not compiled. */
+const onlyWaits = (it: PutOff, made: Made): boolean => {
+  const code = codeOf(it, made);
+  return code === undefined || meetsOf((code.made ?? code.madeDeep as Made).funcs[0]).late;
+};
+/**
+ * What surely stops it, where that is plain without running it: it waits itself, or is given a wait as it is and needs that. In a loop that waits at each turn, a run would
+ * else go down the whole chain of its values first, for nothing.
+ */
+function stopsAt(it: PutOff, by: Made, made: Made): unknown {
+  const all = meetsOf(by.funcs[0]);
+  if (all.late) return LATE;
+  const { given } = it.call as NonNullable<PutOff["call"]>;
+  for (const i of all.params) {
+    const on = i < given.length ? unsettled(given[i]) : undefined;
+    if (on === undefined || (on instanceof PutOff && on.call !== undefined && !isBlocked(on) && !onlyWaits(on, made))) continue;
+    if (waitsOrPerforms(on)) return new NotWorkedOut(blocked.get(on as PutOff)?.needs ?? on, made, true);
+  }
+  return undefined;
+}
+/** True where something else it is given is not worked out either: whether that is needed too would be found by going through it. */
+const waitsBeside = (it: PutOff, on: Lazy): boolean => {
+  let n = 0;
+  for (const a of it.call!.given) {
+    const x = unsettled(a);
+    if (x !== undefined && x !== on && !(x instanceof PutOff && blocked.get(x)?.needs === on)) n++;
+  }
+  return n > 0;
+};
 /** What was put off waits for something in it: then that is what is needed, and the machine asks for it as for a call. */
 function waitsIn(it: PutOff, e: unknown, made: Made, hold: Hold): unknown {
   if (!(e === LATE || (e instanceof NotWorkedOut && waitsOrPerforms(e.value)))) return e;
   Object.assign(made.world.hold, hold);
-  const needs = e instanceof NotWorkedOut && needsOnly(it.call!.fn, it.call!.given, e, made) ? e.value : it;
+  const needs = e instanceof NotWorkedOut && !(e.early && waitsBeside(it, e.value)) && needsOnly(it.call!.fn, it.call!.given, e, made) ? e.value : it;
   blocked.set(it, { on: e instanceof NotWorkedOut ? e.value : it, needs });
   return new NotWorkedOut(needs, made);
 }
@@ -702,8 +740,11 @@ function waiting(v: V, made: Made, reads: Reads): object {
     const { hush } = made.world;
     let x: unknown;
     const had = { ...made.world.hold };
+    const by = code.madeDeep ?? code.made;
     hush.n++;
     try {
+      const stop = by && stopsAt(it, by, made);
+      if (stop !== undefined) throw stop;
       x = yield (code.deep as NonNullable<CodeValue["deep"]>)(...it.call!.given.map((a) => waiting(a, made, reads)));
     } catch (e) {
       hush.n--;
@@ -756,6 +797,8 @@ function workedOut(it: PutOff, made: Made, reads: Reads): unknown {
   const hold = { ...made.world.hold };
   hush.n++;
   try {
+    const stop = code.made && stopsAt(it, code.made, made);
+    if (stop !== undefined) throw stop;
     x = code.code(...it.call!.given.map((a) => waiting(a, made, reads)));
   } catch (e) {
     hush.n--;

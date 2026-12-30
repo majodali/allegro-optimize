@@ -50,6 +50,33 @@ export function needsOf(n: Node, f: Func, memo: Map<Binding, Needs>): Needs {
   }
 }
 
+/**
+ * What a function surely comes to before it has a value: what only the machine can evaluate (`late`), and which of its parameters. As `needsOf`, but
+ * also what comes after an effect counts.
+ */
+export function surelyMeets(f: Func): { readonly late: boolean; readonly params: ReadonlySet<number> } {
+  let late = false;
+  const params = new Set<number>();
+  const met = new Set<Binding>();
+  const walk = (n: Node): void => {
+    switch (n.op) {
+      case "word": case "text": case "truth": case "symbol": case "function": case "constant": case "structure": case "refuse": case "rest": return;
+      case "late": late = true; return;
+      case "param": params.add(n.index); return;
+      case "bound":
+        if (!met.has(n.binding)) walk((met.add(n.binding), n.binding.value));
+        return;
+      case "let": return walk(n.body);
+      case "if": case "claim": case "after": case "stop": case "apply": case "write": return walk(n.args[0]);
+      case "carried": case "put": return n.args.slice(0, 2).forEach(walk);
+      case "call": return n.args.forEach((a, i) => n.callee.strict.has(i) && walk(a));
+      default: return n.args.forEach(walk);
+    }
+  };
+  walk(f.body);
+  return { late, params };
+}
+
 /** True where evaluating an expression may perform an effect. */
 export function mayPerform(n: Node, f: Func): boolean {
   switch (n.op) {

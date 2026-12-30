@@ -886,6 +886,15 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     const { left, reads } = partLeft(v, env, f, false, took) as { left: Left; reads: Node[] };
     return { op: "rest", left, reads: reads.length, args: [...reads, ...needed] };
   };
+  /** True where an expression is soon over, and performs, decides and calls nothing but by the names it reads. */
+  const little = (v0: V, env: Env | undefined, room = { left: 24 }): boolean => {
+    const v = value(v0);
+    if (--room.left < 0) return false;
+    if (v instanceof Param || v instanceof Sym || (v instanceof Bits && v.fields === undefined)) return true;
+    if (!(v instanceof Expr)) return false;
+    const head = primitiveOf(value(v.fn), env);
+    return (head instanceof Prim ? head.declaration.purity === "pure" : head instanceof KernelPrim && head.name === "if") && v.args.every((a) => little(a, env, room));
+  };
   /**
    * A part left to the machine, which evaluates it as written, in a scope that holds what it reads. `took`: a parameter in it that
    * stands for true. `late`: every function is lowered, and it takes only what its function reads as it is: undefined where that is not all.
@@ -962,6 +971,9 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
     };
     const closed: Left["closed"] = (tie) => {
       if (!(v instanceof Expr) || took !== undefined || around.size > 1) return undefined;
+      // A wait is the machine's: with nothing to work out for it, nothing is spared by asking.
+      const head = headOf(v, env);
+      if (head instanceof Prim && head.declaration.purity === "effectful" && head.declaration.atOnce !== true && v.args.every((a) => little(a, env))) return undefined;
       const keys: (Param | Sym)[] = [];
       for (const own of [...params.values(), ...names.values()]) for (const [x, i] of own) {
         if (i === undefined || keys[i] !== undefined) return undefined;

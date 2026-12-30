@@ -164,6 +164,9 @@ The machine alone, timed here at the pin `0961dd86`, on one cloud computer.
 **What was done here:** `waitsFor(cell or test)` in `interface.ts` and `machine-observer.ts` says whether anything waits for such a cell, and stops at the first. The launcher is told by an answer that it came, instead of
 making a list of promises for all. 200 random programs that wait gave the same lines, requests and ends as before.
 
+**The virtual clock does the same** (`next/launch/clock.ts`, 2026-12-30): for each answer it goes through all open waits for the one due first. With 20,000 open the machine took 5.9 s, and takes 3.9 s with a heap in its place. That is a clock for tests, so programs
+in use gain nothing. The file here differs from Allegro's in that alone and can be copied. A test compares its order with that of a sorted list (`compile/waits.test.ts`).
+
 ## 6. In what order independent parts go on after an answer
 
 Where one answer lets two parts go on that have nothing to do with one another, the machine and the former reference kernel (`oracle/kernel.ts` here) may take them up in another order. Then they ask for the next waits, or write lines, in

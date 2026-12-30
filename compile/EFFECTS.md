@@ -319,9 +319,9 @@ Loops that do next to nothing at each turn, on 2026-12-30: "before" is without t
 | a wait, then a line | 240 | 321 | 249 |
 | 1 turn in 100 waits, the value is needed at the end | 1,141 | 2,066 | 632 |
 | the same, with a line at each turn | 310 | 373 | 235 |
-| **each turn waits, and does a few steps in its body** | 264 | 772 | **409** |
+| each turn waits, and does a few steps in its body | 264 | 772 | 409 |
 
-**The last still loses**, by about half, and with 8,000 turns in place of 2,000 by up to a quarter. Compiled code goes once through all that is put off, which brings nothing where each turn waits. To stop at the first value that is given a wait as it is was tried, and changed nothing that could be measured.
+The last lost by about half. What became of that: "Loops that wait at each turn", below.
 
 ### Long chains
 
@@ -334,6 +334,30 @@ A loop that adds up what is needed only at the end makes a chain of values put o
 - **A call that waited, and calls nothing once that is there, counts as one that comes to nothing** (`enter.ts`): the machine does it sooner than it asks.
 
 The machine column is lower than before in some rows, as the launcher no longer goes through all that waits at each answer (`proposals/README.md`, 5).
+
+### Loops that wait at each turn
+
+2026-12-30. Much of what the last row above shows was no loss of compiled code:
+
+- **The clock of the tests went through all open waits at each answer** (`virtualClock` in `next/launch/clock.ts`), and all waits of such a loop are open at once. With 20,000 turns that was two thirds of the compiled run, and two fifths of the machine's. It now keeps them in a heap, and answers in
+  the same order. A real timer never cost that.
+- `tsx`, which runs the TypeScript here, wraps each function that is made, and compiled code makes more of them. The figures below are of plain JavaScript.
+
+What was compiled code's own: the first time it was asked for the value at the end, it went down the whole chain, though each value on the way needs a wait. Now what surely stops a value is looked for before it is run (`stopsAt` in `index.ts`, `surelyMeets` in `infer.ts`): it waits itself, or it
+surely needs something it was given that waits. And the machine no longer asks for a wait by itself, with nothing to work out for it.
+
+Compiled code's share of the machine's time, medians of three processes with five rounds each, both with a collection of garbage before each round. "Before" has the old clock too. Such figures vary by about 0.1 from one try to the next.
+
+| Each turn | 2,000 turns, before | now | 8,000 turns, before | now |
+|---|---|---|---|---|
+| adds a wait | 1.20 | 1.03 | 1.17 | 1.08 |
+| waits for as long as the last answer says | 1.10 | 1.10 | 1.19 | 1.15 |
+| waits, and does a few steps with three names | 1.16 | 1.19 | 1.05 | 0.95 |
+| waits, and writes a line | 1.10 | 1.12 | 1.12 | 1.14 |
+
+**So they still take up to about a fifth longer than on the machine, and not half.** Only the first is clearly better by the change to compiled code. With 300 turns the share is up to about 1.4, most of that the time to compile, some 5 to 25 ms. The machine has a few steps to do between two waits, and there is little to win.
+
+Tried, and not kept: to ask less often for values that turn out small (fewer questions and no less time, and calls elsewhere were left to the machine), and to give a name that one value alone reads along with that value, so that the machine holds one value a turn and not three (half the questions, and slower with 8,000 turns).
 
 ### What guards against a line lost or written twice
 
@@ -358,6 +382,9 @@ a value which is the call's own is waited for as that (`passed`).
 Long chains (2026-12-30): loops of 20 to 150 turns made at random, with a wait, a refusal, a claim, a line or much work beside the values of the chain: more than 3,500 programs, each in the same five ways, all with the machine's lines, asks and their order. In two of 500 a refuted claim was counted more than once, as
 before this step. Of 21 faults planted, 13 are caught, one of them as it takes too long. The other eight take away safeguards for which no program was found, also not among 500 made at random for each: among them which expressions a probe may stand in, and what a probe or a try that failed leaves counted. The reference kernel has no room for most
 such chains, and they are compared with the machine alone.
+
+Loops that wait at each turn (2026-12-30): about 1,000 more loops made at random and 5,600 programs with structures, with the machine's lines and asks in all. In seven of these and those of the way there a claim was counted otherwise than on the machine, and in all seven the code before this step did the same.
+Of the faults planted in what is left of the step, a control beside them, those that take the early stop from the host's stack, that do not look through names, that ask for each wait, and that turn round the order of the clock are caught. Those that stop too soon or not in code for deep recursion are not: they cost time alone, as the machine then works the value out.
 
 ## Steps
 
