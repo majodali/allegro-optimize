@@ -89,6 +89,8 @@ function closedPart(k: Kernel, part: V, keys: readonly (Param | Sym)[], around: 
 }
 
 const NOTHING: ReadonlySet<Param | Sym> = new Set();
+/** Parts found to leave nothing open. Evaluating what is in one does not change that, and one function after another may hold all of a long chain. */
+const shut = new WeakSet<V>();
 /**
  * The parameters and names a part leaves open: those it reads that neither a function or a block in it nor the scope of a
  * value put off in it has. A part with none is the same wherever it stands. Worked out once for each part, for
@@ -137,6 +139,10 @@ function openIn(): (v: V) => ReadonlySet<Param | Sym> {
       const { v } = next;
       if (v === undefined) continue;
       if (all.has(v)) continue;
+      if (shut.has(v)) {
+        all.set(v, NOTHING);
+        continue;
+      }
       if (all.size > MOST_PARTS) throw new TooLarge("it is too large");
       all.set(v, v instanceof Param || v instanceof Sym ? new Set([v]) : NOTHING);
       if (v instanceof Param || v instanceof Sym) continue;
@@ -157,6 +163,7 @@ function openIn(): (v: V) => ReadonlySet<Param | Sym> {
         }
       }
     }
+    for (const { v } of order) if ((all.get(v) as ReadonlySet<Param | Sym>).size === 0) shut.add(v);
     return all.get(root) as ReadonlySet<Param | Sym>;
   };
 }
@@ -303,6 +310,8 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
   const handedIn = (fn: Fn, env: Env | undefined): V | undefined => {
     if (!counting) return undefined;
     const from = writtenOf?.(fn) ?? fn;
+    // One that was made and reads nothing around it is the same wherever it stands, also in the body of another.
+    if (from !== fn && open(fn).size === 0) env = undefined;
     const scope = env !== undefined && "scope" in env && env.outer === undefined ? env.scope : undefined;
     if (env === undefined ? from === fn : scope === undefined) return undefined;
     const one = scope ?? fn;

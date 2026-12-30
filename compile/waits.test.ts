@@ -418,15 +418,19 @@ test("a chain of functions each made around the last is compiled one by one, and
     "go(i, a) => if i == 0 then a else\n    f = mk(N, (x) => x + i)\n    go(i - 1, f(a + timer.wait(i)))\nsay(go(4, 1))",
   ]) await agree(make + body.replaceAll("N", String(n)), 3, 1500);
   const text = `${HEAD}${mk}f = mk(1600, (x) => x)\nsay(f(timer.wait(3)))`;
-  const time = async (variant: "machine" | "compiled"): Promise<number> => {
+  const time = async (variant: Variant, what = text): Promise<number> => {
     const from = performance.now();
-    assert.equal((await ran(text, variant)).did.lines.length, 1);
+    assert.equal((await ran(what, variant)).did.lines.length, 1);
     return performance.now() - from;
   };
   await time("compiled");
   // It took about 40 times as long as on the machine, and takes two to three times as long.
   const [alone, calling] = [await time("machine"), await time("compiled")];
   assert.ok(calling < 12 * alone, `${calling} ms, and ${alone} ms on the machine alone`);
+  // So it is where one that is made stands in the body of another: 18 times as long, and about 5 times.
+  const held = `${HEAD}${comp}go(s, i, a) => if i == 0 then a else\n    t = timer.wait(i)\n    go(s, i - 1, s((a + t) % 1009))\nsay(go(mk(1200, (x) => x), 4, 0))`;
+  const [apart, over] = [await time("machine", held), await time("late", held)];
+  assert.ok(over < 11 * apart, `${over} ms, and ${apart} on the machine alone`);
 });
 
 test("a long text that stands in each value of a chain goes back as it is", async () => {
@@ -456,4 +460,11 @@ test("what stands in a structure that several read is performed once, and its cl
   } catch (e) {
     throw new Error(`${what}, ${act}, ${n}: ${(e as Error).message}`, { cause: e });
   }
+});
+
+test("where a probe finds the host's stack full, the run begins again as code for deep recursion", async () => {
+  // Else each value above went all the way down again, for its own probe to find the same: 2 to 4 s for 1,200 of them, for what else took 0.1 s, and only now and then, as it rests on what the host did before.
+  const text = `${HEAD}mk(n) => {v: n, next: mk(n + 1)}\nx = mk(1)\nrd(s, k, z) => if k == 0 then z else rd(s.next, k - 1, (z + s.v) % 1009)\nsay(rd(x, 40, timer.wait(3)))`;
+  const [alone, crowded, roomy] = [await ran(text, "machine"), await ran(text, "crowded"), await ran(text, "compiled")];
+  assert.deepEqual([crowded.did, crowded.deepened, roomy.deepened], [alone.did, 1, 0]);
 });

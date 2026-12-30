@@ -482,6 +482,34 @@ test("what a loop tries of a call that was put off reads what it was given where
   }
 });
 
+test("what compiling costs is counted in full, and a function that does not pay for it is left alone", async () => {
+  const kernel = async (text: string, after?: number) => {
+    let k: Kernel | undefined;
+    const { lines, end } = await launch({ createKernel: () => (k = createCompiling(after)), program: emitTimed(program(`${text}\nsay(n) => output.write(int.text(n))`)).program, configuration: { ceiling: ["output"] }, target: { capabilities: [output], primitives: shipped } });
+    assert.equal(end.kind, "completed", text);
+    return { ...enteredBy(k!)!, lines };
+  };
+  // Each holds the last. Compiling the one that is called goes through all of them, for one call: that is not to be had for the price of its own body.
+  const chain = "mk(n, f) => if n == 0 then f else mk(n - 1, (x) => f((x + n) % 1009))\n";
+  const once = await kernel(`${chain}f = mk(1200, (x) => x)\nsay(f(1))`);
+  assert.deepEqual([once.compiled, once.answered, once.lines], [1, 1, ["175"]]);
+  // Calls earn it.
+  const often = await kernel(`${chain}f = mk(400, (x) => x)\n${Array.from({ length: 20 }, (_, i) => `say(f(${i}))`).join("\n")}`);
+  assert.ok(often.answered >= 10, JSON.stringify(often));
+  // A function that a run comes to is paid for too: what is large, and comes next, waits.
+  const helper = (name: string): string => `${name}(n) => ${Array.from({ length: 400 }, (_, i) => `n * ${i}`).join(" + ")}`;
+  const next = `${helper("g")}\nq(n) => if n < 0 then q(n + 1) else g(n)`;
+  const handed = `${helper("h")}\nap(o, n) => if n < 0 then ap(o, n + 1) else o.f(n)\no = {f: (x) => h(x) + 1}\n`;
+  assert.equal((await kernel(`${next}\nsay(q(1))`)).compiled, 1);
+  const [both, free] = [await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`), await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`, 0)];
+  assert.deepEqual([both.compiled, free.compiled > 1, both.lines], [1, true, free.lines]);
+  // Each call does next to nothing, and costs more to ask for than the machine takes.
+  const small = `comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\nf = mk(1200, (x) => x)\nsay(f(1))`;
+  const [paid, free2] = [await kernel(small), await kernel(small, 0)];
+  assert.ok(paid.left["it does not pay"] >= 1 && paid.answered < 200, JSON.stringify(paid));
+  assert.deepEqual([free2.left["it does not pay"], paid.lines], [undefined, free2.lines]);
+});
+
 test("what is made in a body reads its own values, whatever they are and whichever were made before it", async () => {
   // `asked`: how many turns, of 13, are surely answered.
   for (const [what, body, least = 12] of [

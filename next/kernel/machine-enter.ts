@@ -36,6 +36,8 @@ export interface Lent {
   waits(claim: Expr): boolean;
   /** True once a function that is not called by the machine, but by what it calls, is worth compiling. */
   worth(fn: Fn): boolean;
+  /** Counts what is spent on compiling a function that a run came to. */
+  charge(fn: Fn): void;
   /** How many steps a call may take now: none where those that came to nothing were as many as the budget. */
   steps(): number;
   /** Tells of steps that came to no answer. They are not the evaluation's, which takes others for the same. */
@@ -52,7 +54,7 @@ export interface Lent {
   /** True where nothing happened since a call was opened that evaluating it again would do twice: no effect, no claim decided, and nothing waits. */
   untouched(call: OpenedCall): boolean;
 }
-export type Entering = (k: Kernel, lent: Omit<Lent, "worth">) => Enter;
+export type Entering = (k: Kernel, lent: Omit<Lent, "worth" | "charge">) => Enter;
 /** A value that whoever answers calls gave back put off. */
 export class PutOff extends Lazy {
   /** The same as a call: a function, and what it is given. Undefined where it is only for the machine to evaluate. */
@@ -214,7 +216,7 @@ export function makeEntered(m: MachineState) {
   };
 
   /** What the machine lends. */
-  const lent = (): Omit<Lent, "worth"> => ({
+  const lent = (): Omit<Lent, "worth" | "charge"> => ({
     writtenOf: m.core.writtenOf,
     tie: (part, scope, but) => m.core.tie(part, scope, new Map(), but),
     waits: (claim) => m.core.waitingClaims.has(claim),

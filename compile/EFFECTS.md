@@ -410,7 +410,26 @@ Milliseconds for 1,200 links, plain JavaScript, the typical best of 5 rounds in 
 
 At 600 links: a text built and read around a wait took 2.9 times as long as the machine and takes 1.1; lists held by a loop that waits took 1.6 to 2.1 times as long, and take 0.7 to 1.3. That is one try, and such figures vary.
 
-**So these still take longer than on the machine**: functions made and used once about 1.7 to 3.5 times, as each is compiled or called for one use, and lists read once with one wait about 2 times. Both now grow with the length alone. At 9,600 links there is still one question for each.
+**What was left of that, looked into the same day.** Functions made and used once were not slow because each was compiled: all but the first share their code, at some 4 microseconds each. The time went to looking over all that the outermost holds before compiling it, for one call. That was not priced (`MACHINE.md`, "When to
+compile and enter", rules 7 and 8). Two more things were found on the way:
+
+- **Now and then a list took 2 to 4 s, and not 0.1 to 0.2**, since the change above: where the chain just fitted the host's stack, each probe found no room, that was taken for "nothing found", and each value above went all the way down again. Such a run now begins again as code for deep recursion.
+  The best of a few rounds, as in the table, does not show such a thing.
+- **A function that is made, and stands in the body of another, escaped the limit of 8.** 1,200 were compiled as one, in 5 s. And what leaves nothing open is now looked over once, and not by each compilation (`shut` in `lower.ts`).
+
+| 1,200 links, medians of 3 processes | Machine | Before | Now |
+|---|---|---|---|
+| functions around one another, called | 26 | 37 | 27 |
+| the same, given what waits | 39 | 94 | 43 |
+| functions put together by another | 34 | 64 | 63 |
+| the same, given what waits | 70 | 237 | 89 |
+| the same, held by a loop that waits | 252 | 462 | 514 |
+| lists made by a call that calls itself, given what waits | 58 | 125 | 97 |
+| endless lists, given what waits | 49 | 165 | 99 |
+
+Over all 324 shapes and places that both answered, with 600 links, 37 took more than 1.25 times as long as the machine, and 45 before. The parser and the typed program take as long as before.
+
+**So these still take longer than on the machine**: functions put together by another, about 2 times, and lists read once with one wait, 1.7 to 2 times. Both grow with the length alone.
 
 ### What guards against a line lost or written twice
 

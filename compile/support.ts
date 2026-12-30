@@ -16,7 +16,7 @@ import { http, type Transport } from "../next/launch/http.js";
 import { nextTurn, virtualClock, type Clock } from "../next/launch/clock.js";
 import type { CapabilityImplementation } from "../next/launch/launcher.js";
 import { createChecking, createCompiling, enteredBy } from "./enter.js";
-import { compile, deepened, startDeep, startStumbling, type Compiled } from "./index.js";
+import { compile, deepened, startCrowded, startDeep, startStumbling, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
 
@@ -171,6 +171,13 @@ export const createStumbling = (): Kernel => {
   return k;
 };
 
+/** Each probe finds the host's stack full here. */
+export const createCrowded = (): Kernel => {
+  const k = createCompiling(0);
+  startCrowded(k);
+  return k;
+};
+
 /** A text in the kernels, and a function of it compiled. */
 export function subject(text: string) {
   const [k, ref] = [createKernelOf("machine"), createKernelOf("reference")];
@@ -226,8 +233,8 @@ export const chance = (seed: number) => (n: number): number => {
 };
 
 /** Every function is compiled at its first call here, so that the hand-over is tried in as many places as may be. */
-export type Variant = "machine" | "reference" | "compiled" | "late" | "deep" | "checking" | "stumbling";
-export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : variant === "checking" ? createChecking() : variant === "stumbling" ? createStumbling() : createKernelOf(variant));
+export type Variant = "machine" | "reference" | "compiled" | "late" | "deep" | "checking" | "stumbling" | "crowded";
+export const kernelOf = (variant: Variant): Kernel => (variant === "compiled" ? createCompiling(0) : variant === "late" ? createLate() : variant === "deep" ? createDeep() : variant === "checking" ? createChecking() : variant === "stumbling" ? createStumbling() : variant === "crowded" ? createCrowded() : createKernelOf(variant));
 
 /** The output, not said to answer at once: compiled code then leaves its effects to the machine, as it does those that may take time. */
 export const left: CapabilityImplementation = { ...output, create: (host) => output.create(host).map((p) => ({ ...p, atOnce: undefined }) as typeof p) };

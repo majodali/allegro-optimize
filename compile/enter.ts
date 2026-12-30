@@ -10,7 +10,7 @@
 import type { Kernel } from "../next/kernel/interface.js";
 import { machineWith } from "../next/kernel/machine.js";
 import { Needed, OpenedCall, Remaining, TakenOver, type Entering, type Lent } from "../next/kernel/machine-enter.js";
-import { CellV, Expr, Fn, Lazy, NameRef, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
+import { CellV, Expr, Fn, Lazy, NameRef, Param, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
 import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
 import { mayPerform } from "./reach.js";
 
@@ -30,6 +30,15 @@ const CREDIT = 3000;
 const EARNED = 2;
 /** Where a call takes fewer steps than this before the rest of it, or a part of its answer, is given back for the machine to work out, it is as one that comes to nothing. */
 const FEW = 3;
+/**
+ * Whether it pays is counted in steps for each function as written, as a clock would make two runs of a program differ. A call answered spares the machine the steps it took. To ask compiled code costs about as much as one step
+ * on the machine, to set up one more function made of one as written costs another, and what is done for nothing takes about a sixth of what the machine takes for it.
+ */
+const FOR_NOTHING = 6;
+/** Where compiled code owes this many steps, the function is left to the machine for a while: for so many calls at first, and twice as many each time after. */
+const OWED = 64;
+/** One call owes no more than this. A long run to the first wait may be what makes the next one pay: only where it goes on so is it a loss. */
+const OWED_AT_ONCE = OWED / 4;
 /** So often a call open on the machine is tried, each time after twice as many calls. */
 const TRIED = 6;
 
@@ -100,13 +109,14 @@ function mayLoop(root: Fn): boolean {
 /** Functions found too large to pay for, and what their size is more than. */
 const atLeast = new WeakMap<Fn, number>();
 /** The size of what a function reaches, itself included, which is all compiled with it; Infinity where it is more than `most`. */
-function sizeOf(root: Fn, most: number): number {
+function sizeOf(root: Fn, most: number, keep = true): number {
   const met = new Set<object>();
   const toRead: [V, ScopeV | undefined][] = [[root, undefined]];
   let size = 0;
   for (let next = toRead.pop(); next !== undefined; next = toRead.pop()) {
     const [v, scope] = next;
-    if (++size > most || (v instanceof Fn && (atLeast.get(v) ?? 0) >= most)) {
+    if (++size > most || (keep && v instanceof Fn && (atLeast.get(v) ?? 0) >= most)) {
+      if (!keep) return most;
       atLeast.set(root, most);
       return Infinity;
     }
@@ -117,7 +127,11 @@ function sizeOf(root: Fn, most: number): number {
     const [name, from] = v instanceof NameRef ? [v.sym, v.scope] : v instanceof Sym ? [v, scope] : [undefined, undefined];
     if (v instanceof Lazy) toRead.push(v.done ? [v.value, undefined] : [v.written, v.scope]);
     else if (v instanceof CellV && v.filled) toRead.push([v.value as V, undefined]);
-    else if (v instanceof Expr) for (const x of [v.fn, ...v.args]) toRead.push([x, scope]);
+    // What a call made before was given is gone through too, however long the chain is that it is the end of.
+    else if (v instanceof Param) {
+      const given = scope?.params?.get(v);
+      if (given !== undefined && given !== v) toRead.push([given, undefined]);
+    } else if (v instanceof Expr) for (const x of [v.fn, ...v.args]) toRead.push([x, scope]);
     else if (v instanceof Fn) toRead.push([v.body, scope]);
     else if (v instanceof Struct) for (const [, e] of v.entries) toRead.push([e, scope]);
     else if (name !== undefined) for (let s = from; s !== undefined; s = s.parent) {
@@ -157,6 +171,9 @@ interface Known {
   waits: number;
   /** How many it was made to wait last, for a call that came to nothing; 0 once one is answered. */
   pause: number;
+  /** The steps lost on it and not made good since, and for how many calls it was left alone for that last. */
+  owed: number;
+  left: number;
   /** The credit there must be before its size is looked at again. */
   from: number;
   /** The outermost of its calls that wait to be paid for. */
@@ -174,7 +191,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   kept.set(k, entered);
   const known = (written: Fn, fn: Fn): Known => {
     let it = of.get(written);
-    if (it === undefined) of.set(written, (it = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, from: 0, open: undefined }));
+    if (it === undefined) of.set(written, (it = { compiled: 0, shared: false, waits: after === 0 || mayLoop(fn) ? 0 : after, pause: 0, owed: 0, left: 0, from: 0, open: undefined }));
     return it;
   };
   /** What is to be told of the call being answered, while it is not the one asked about. */
@@ -185,6 +202,9 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       const it = known(fn, fn);
       if (it.waits > 0) it.waits--;
       return it.waits === 0 && paid(it, fn);
+    },
+    charge: (fn) => {
+      if (after > 0) spent += sizeOf(fn, CREDIT, false);
     },
     wasted: (steps) => {
       wasted += steps;
@@ -300,6 +320,15 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       it.pause = Math.max(1, Math.min(it.pause * 2, most));
       it.waits = it.pause;
     };
+    /** Counts what a call cost and what it spared. */
+    const pays = (cost: number, spared: number): void => {
+      it.owed += Math.min(cost, OWED_AT_ONCE) - spared;
+      if (it.owed < 0) it.owed = it.left = 0;
+      if (after === 0 || it.owed <= OWED) return;
+      it.owed = 0;
+      it.waits = Math.max(it.waits, (it.left = it.left === 0 ? OWED : 2 * it.left));
+      count(entered.left, "it does not pay");
+    };
     let call = code.get(fn);
     if (call === undefined) {
       if (it.compiled >= INSTANCES) return undefined;
@@ -310,6 +339,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
         return it.open;
       }
       call = compiled(it, fn);
+      it.owed++;
     }
     if (typeof call === "string") return undefined;
     const steps = lent.steps();
@@ -326,8 +356,10 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
       // Where little comes before what the machine goes on with, it does that sooner itself. So it does with a call that waited for an effect and calls nothing then.
       if (r.steps < (r.off || r.value instanceof Remaining ? FEW : waited.has(given) ? 2 : 0)) failed();
       else it.pause = 0;
+      pays(1 + wasted / FOR_NOTHING, r.steps);
       return r.value;
     }
+    pays(1 + wasted / FOR_NOTHING, 0);
     const all = (repeated.get(given) ?? 0) + wasted;
     if ("why" in r) count(entered.left, r.why);
     else if (turn >= TURNS || all > REPEATED_ANYWAY + REPEATED * wasted) count(entered.left, "it starts again too often");

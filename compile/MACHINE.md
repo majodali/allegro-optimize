@@ -76,6 +76,12 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
    microseconds for each part, whatever the program. The kernel starts with a credit of 3,000 and earns 2 for each call the machine
    asks about, which takes 11 to 37 microseconds there. What cannot be paid for is the machine's, and is looked at again once the
    credit is a quarter larger. So what is compiled for nothing stays in proportion to the work done.
+   Since 2026-12-30 all of it is counted. What a call made before was given belongs to the size: a function that held 1,200 others was priced at 21 parts, and compiling it went through 13,000. And a function that a run comes to is
+   charged for (`charge`). It is compiled whatever it costs, as the run would else come to nothing, but what comes next waits for the credit.
+8. **A function that does not pay is left to the machine for a while** (2026-12-30, `pays`): for 64 calls, then 128 and so on. A call answered counts for the steps it took. To ask costs one step, to set up one more function made of one as written another,
+   and what is done for nothing a sixth of its steps, with the values gone through on the way down a chain. One that owes 64 steps is left alone, and one that has made good for what it owes begins anew. One call owes 16 at most: a long run
+   to the first wait is often what makes the next one pay, and without that lists read by a call that calls itself took three to ten times as long. It is counted in steps, and not by a clock, so that two runs of a program do the same.
+   One step is about what the machine does in 10 to 25 microseconds, and a tiny call of compiled code took 25, half of that to set up and to ask twice.
 
 Tried and left out: a rule for functions whose answers take next to no work (about 5% on two programs, nothing on
 the others), and handing over entries that are worked out as they are, not put off (nothing that shows).
