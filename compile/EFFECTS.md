@@ -116,7 +116,7 @@ function in an answer, however often it stands there. One that carries a field s
 Since 2026-12-29 such a value (`PutOff` in `machine-enter.ts`) also holds its part as a function of what it reads (`closedPart` in `lower.ts`), and what that is given. So it can be compiled, and answered as a call is:
 
 - **Where compiled code needs it**, it calls that function in the same run (`workedOut` in `index.ts`), and does not start again. Before, the machine worked out one layer, and all began again for the next.
-- **Where the machine needs it**, it asks for it as for a call. Not where only primitives are applied, to what waits for no call: the machine does that sooner itself (`askedFor`).
+- **Where the machine needs it**, it asks for it as for a call. Not where only primitives are applied, to what waits for no call and is the end of no long chain (8 links): the machine does that sooner itself (`askedFor`).
 - **What a call worked out counts once that call is told**, and not before. A call that comes to nothing lets go of all of it (`letGo`), so that no claim is counted twice or lost. Then each value is put in as the machine
   would hold it when someone next asks for it.
 - **A constant of compiled code does not do this.** It is kept for all calls, also where the one that made it comes to nothing, so the machine works out what it reads.
@@ -229,8 +229,6 @@ An effect takes about 10 microseconds in a long loop. In the fourth row about 40
 None of these is built or tried.
 
 - **The wait itself**, always (see "Values that wait"). What is around it is compiled.
-- **A long chain of values put off, with waits in it.** The machine holds each link apart while it waits. Compiled code could tell it only of the links that wait themselves; for that, what a link is made of
-  would have to be compiled for parameters that wait too, as the call it came from is.
 - **A value that performs, put in a structure or handed to a function that is a value.** Its reader would have to be compiled as one whose parameters or entries may perform.
 - **An argument the machine has put off that may perform**, where the machine has something else to do meanwhile: then it evaluates the call. Else it works the argument out and asks again.
 - **An effect given a structure or a function.** The entries have to be worked out in full first.
@@ -264,7 +262,7 @@ Two things more were needed:
 
 ### What it brings
 
-Milliseconds for whole programs of 1,000 turns (10,000 in the seventh row, 2,000 in the eighth, 500 in the second), waits taking no time. Medians of three rounds, "before" and "now" in turns, on one cloud computer.
+Milliseconds for whole programs of 1,000 turns (500 in the second), waits taking no time. Medians of three rounds, "before" and "now" in turns, on one cloud computer.
 
 | Program | Machine | Before | Now |
 |---|---|---|---|
@@ -273,13 +271,27 @@ Milliseconds for whole programs of 1,000 turns (10,000 in the seventh row, 2,000
 | a function waits, and another works 20 steps | 1,127 | 1,495 | 205 |
 | 500 waits open at once | 146 | 156 | 63 |
 | a wait and nothing else | 67 | 82 | 72 |
-| **a wait, then a line** | 173 | 186 | **263** |
-| **1 turn in 100 waits, the value is needed at the end** | 577 | 612 | **1,133** |
-| **the same, with a line at each turn** | 154 | 179 | **333** |
-| **each turn waits, and does a few steps in its body** | 168 | 563 | **444** |
 
-**The last four lose.** Such a loop does next to nothing at each turn, and compiled code only comes on top of what the machine does for each wait: about 0.1 to 0.3 ms. In the seventh and eighth row what is added up is needed only at the end, so that the machine
-has all waits open at once and holds each turn apart. There "before" was the machine alone.
+Loops that do next to nothing at each turn, on 2026-12-30: "before" is without the step after this table ("Long chains"). Here with 2,000 turns (20,000 in the second row, 4,000 in the third), medians of three.
+
+| Program | Machine | Before | Now |
+|---|---|---|---|
+| a wait, then a line | 240 | 321 | 249 |
+| 1 turn in 100 waits, the value is needed at the end | 1,141 | 2,066 | 632 |
+| the same, with a line at each turn | 310 | 373 | 235 |
+| **each turn waits, and does a few steps in its body** | 264 | 772 | **409** |
+
+**The last still loses**, by about half, and with 8,000 turns in place of 2,000 by up to a quarter. Compiled code goes once through all that is put off, which brings nothing where each turn waits. To stop at the first value that is given a wait as it is was tried, and changed nothing that could be measured.
+
+### Long chains
+
+A loop that adds up what is needed only at the end makes a chain of values put off, each made of the one before. The machine held each of them apart while it waited, and compiled code went through all of them to the same wait each time it was asked. Now:
+
+- **What came to a wait is not tried again before that is there** (`blocked` in `index.ts`). In code for deep recursion each value on the way is told, from the inside out.
+- **The machine is asked for the value furthest down that all above need alone**, and does not hold those between. In the second row that is 1 in 100.
+- **A probe tells whether a value needs the one below it alone** (`asProbe` in `infer.ts`). It is the same function, but what stands beside that value is worked out first. If it still ends at the same value, nothing else is in the way. If it ends at a wait, a refusal, a claim or
+  an effect, the machine evaluates the value itself, and finds that when it always did. A function is probed only where primitives and choices alone stand between its value and what it waits for.
+- **A call that waited, and calls nothing once that is there, counts as one that comes to nothing** (`enter.ts`): the machine does it sooner than it asks.
 
 The machine column is lower than before in some rows, as the launcher no longer goes through all that waits at each answer (`proposals/README.md`, 5).
 
@@ -302,6 +314,10 @@ compiled code (as it is, taken over late, as code for deep recursion, checked, a
 
 Of 30 faults planted, 14 are caught, four of them by tests added for it. Of the other 16, seven only cost time or lead to a run that the machine takes over. The rest take away safeguards for which no program was found, among them that a claim decided in a run keeps it from waiting, and that
 a value which is the call's own is waited for as that (`passed`).
+
+Long chains (2026-12-30): loops of 20 to 150 turns made at random, with a wait, a refusal, a claim, a line or much work beside the values of the chain: more than 3,500 programs, each in the same five ways, all with the machine's lines, asks and their order. In two of 500 a refuted claim was counted more than once, as
+before this step. Of 21 faults planted, 13 are caught, one of them as it takes too long. The other eight take away safeguards for which no program was found, also not among 500 made at random for each: among them which expressions a probe may stand in, and what a probe or a try that failed leaves counted. The reference kernel has no room for most
+such chains, and they are compared with the machine alone.
 
 ## Steps
 

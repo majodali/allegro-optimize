@@ -62,12 +62,20 @@ export class PutOff extends Lazy {
 }
 /** True where primitives alone are applied in it. */
 const plain = (v: V): boolean => (v instanceof Expr ? (v.fn instanceof Prim || v.fn instanceof KernelPrim) && v.args.every(plain) : !(v instanceof Struct));
+/** So many values made one of the other are worth asking for, though each only applies primitives. */
+const CHAIN = 8;
+/** True where a value is the end of such a chain. */
+const chained = (v: PutOff): boolean => {
+  let at: PutOff | undefined = v;
+  for (let n = 0; at !== undefined && n < CHAIN; n++) at = at.call?.given.find((x): x is PutOff => x instanceof PutOff && !x.done && x.call !== undefined);
+  return at !== undefined;
+};
 /**
- * What is asked for in the place of evaluating a value, as a call is. Not where it only applies primitives, to what waits for no call: the
+ * What is asked for in the place of evaluating a value, as a call is. Not where it only applies primitives, to what waits for no call and is no long chain: the
  * machine does that sooner than it asks.
  */
 export const askedFor = (v: Lazy): PutOff["call"] =>
-  v instanceof PutOff && v.call !== undefined && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written))) ? v.call : undefined;
+  v instanceof PutOff && v.call !== undefined && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written)) || chained(v)) ? v.call : undefined;
 /** An effect performed for an `Enter`, in the order of all of them. Without an answer or a refusal it was begun, and did not come back. */
 export interface Performed {
   readonly by: Prim;

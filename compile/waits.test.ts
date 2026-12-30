@@ -16,8 +16,8 @@ const HEAD = "capability output\ncapability timer\ncapability http\nsay(n) => ou
 /** Runs it all ways, on the reference kernel too, and gives how it went. `share`: compiled code is to take at most this share of the machine's steps. */
 async function agree(text: string, share = 1.2, spare = 200) {
   const r = await same(HEAD + text, spare);
-  const other = await ran(HEAD + text, "reference");
-  // It evaluates on the host's stack, which long recursion does not fit.
+  const other = await ran(HEAD + text, "reference", 300_000);
+  // It evaluates on the host's stack, which long recursion does not fit, and may take twice the steps for each value in a chain.
   if (other.did.how.kind !== "limit") assert.deepEqual([other.did.lines, other.did.how.kind, other.did.asked], [r.lines, r.end.kind, r.asked], "the reference kernel");
   assert.ok(r.share <= share, `${r.share} of the machine's steps:\n${text}`);
   return r;
@@ -134,6 +134,45 @@ test("what was put off and waits is gone through once, however long a chain it m
   assert.ok(chain.entered!.asked < 4000, `${chain.entered!.asked} calls`);
 });
 
+test("the machine holds the values of a long chain that wait, and none between them", async () => {
+  const r = await agree("go(i, a) => if i == 0 then a else\n    t = if i % 100 == 0 then timer.wait(i) else i\n    go(i - 1, (a * 7 + t) % 1009)\nsay(go(2000, 1))", 0.2);
+  assert.ok(r.asked.length === 20 && r.entered.asked < 150, `${r.entered.asked} calls`);
+  const lines = await agree("go(i, a) => if i == 0 then a else\n    t = if i % 100 == 0 then timer.wait(i) else i\n    say(i)\n    go(i - 1, (a * 7 + t) % 1009)\nsay(go(2000, 1))", 0.25);
+  assert.ok(lines.entered.asked < 400, `${lines.entered.asked} calls`);
+  // Nor does compiled code ask for what is no more than itself once it is there.
+  const small = await ran(`${HEAD}go(i) => if i == 0 then 0 else\n    t = timer.wait(5)\n    say(t + i)\n    go(i - 1)\ngo(1000)`, "compiled");
+  assert.ok(small.entered!.needed < 100, `${small.entered!.needed} calls`);
+});
+
+test("what stands beside a chain of values that waits is found when the machine finds it", async () => {
+  const tick = "tick(n) => if n == 0 then 0 else then(say(timer.wait(1)), tick(n - 1))\ntick(30)\n";
+  for (const [what, beside, value = "(a * 7 + t) % 1009"] of [
+    ["another wait", "if i % 40 == 3 then timer.wait(i % 5) else i"],
+    ["a refusal", "if i == 77 then 1 / 0 else i"],
+    ["a refusal deep in a function", "if i == 77 then w(3, 1 / 0) else w(3, i)"],
+    ["a refusal in a choice that is not made yet", "i", "(if a > 500 then a else 7 / (i - 77 - a * 0)) % 1009"],
+    ["a refusal in a function given it", "i", "h(a, i) % 1009"],
+    ["a refusal beside the first of two uses", "if i == 77 then 1 / 0 else i", "((a + t) + a * 2) % 1009"],
+    ["a refusal before it", "if i == 77 then 1 / 0 else i", "(t + a * 7) % 1009"],
+    ["a refusal and a wait in one sum", "if i == 77 then timer.wait(3) + 1 / 0 else i"],
+    ["one that is not needed", "if i == 77 then 1 / 0 else i", "(if i == 77 then a else a + t) % 1009"],
+    ["one that may turn out not to be needed", "if i == 77 then 1 / 0 else i", "(if a < 2000 then a + 1 else a + t) % 1009"],
+    ["a claim that is refuted", "sure(i)"],
+    ["a line", "if i % 40 == 3 then told(i) else i"],
+    ["a line and a wait", "if i % 40 == 3 then told(timer.wait(told(2))) else i"],
+    ["much work", "if i % 40 == 3 then w(300, i) else i"],
+    ["the same value again", "a", "(a * 7 + t * a + t) % 1009"],
+    ["what waits further on too", "a * 2 + timer.wait(i % 3)", "(a * 7 + t) % 1009"],
+    ["an entry of a list", "[i, a, timer.wait(2)]", "(a * 7 + t[i % 3]) % 1009"],
+  ] as const) {
+    try {
+      await agree(`${tick}told(x) =>\n  say(x)\n  x\nsure(i) =>\n  claim(i != 77)\n  i\nh(x, j) => x + 7 / (j - 77)\ngo(i, a) => if i == 0 then a else\n    t = ${beside}\n    go(i - 1, ${value})\nsay(go(150, timer.wait(20)))`, 1.5, 600);
+    } catch (e) {
+      throw new Error(`${what}: ${(e as Error).message}`, { cause: e });
+    }
+  }
+});
+
 test("many that wait at once cost each the same", async () => {
   // The launcher once went through all of them at each answer.
   const took = async (n: number): Promise<number> => {
@@ -188,24 +227,49 @@ function waiting(below: (n: number) => number): string {
   };
   return `${HEAD}told(x) =>\n  say(x)\n  x\nms(x) => if x < 0 then (0 - x) % 50 else x % 50\nmix(x, y) => if x > y then x - y else mix(y + 3, x)\nvia(f, x) => f(x)\n${names.map((f) => `${f}(n, a, b) =>\n${body()}`).join("\n")}\n${names.map((f) => `say(${f}(${1 + below(3)}, ${below(20)}, ${below(20)}))`).join("\n")}`;
 }
+/** Loops of many turns, that add up what is only needed at the end, or now and then: a long chain of values put off, with a wait, a refusal or a claim beside some of them. */
+function chaining(below: (n: number) => number): string {
+  const pick = <X>(xs: readonly X[]): X => xs[below(xs.length)];
+  const turns = 20 + below(130);
+  const some = (): string => pick([`i % ${2 + below(40)} == ${below(2)}`, `i == ${1 + below(turns)}`, "a > 900", `w(3, i) < ${below(300)}`]);
+  const beside = (): string => pick([
+    `if ${some()} then timer.wait(i % ${1 + below(9)}) else i`, `if ${some()} then timer.wait(${below(4)}) else i`, `if ${some()} then ask(i).status else w(3, i)`, `one(i)`,
+    `if ${some()} then timer.wait(2) + timer.wait(1) else i`, "timer.wait(i % 5)", "i", "w(4, i)", `if ${some()} then w(3, timer.wait(3)) else 2`, `if ${some()} then told(i) else i`,
+    ...(below(3) === 0 ? [`1000 / (i - ${below(turns * 2)})`, `if ${some()} then 1 / 0 else i`, `sure(i, ${below(4) === 0 ? below(turns) : 0})`, `if ${some()} then spin(400) else 1`] : []),
+  ]);
+  const small = (vars: readonly string[]): string => pick([...vars, "a", "i", "3"]);
+  const next = (vars: readonly string[]): string => pick([`(a * 7 + ${small(vars)}) % 1009`, `(${small(vars)} + a) % 1009`, `if a > 500 then a - ${small(vars)} else (a * 2 + ${small(vars)}) % 1009`, `(if ${small(vars)} > 40 then a else a + ${small(vars)}) % 1009`,
+    `mix(a, ${small(vars)}) % 1009`, `(w(3, a) - ${small(vars)}) % 1009`, `[a, ${small(vars)}][0] + 1`, `(a + a * ${small(vars)}) % 1009`, `[a + 1, ${small(vars)}][i % 2]`]);
+  const loop = (name: string): string => {
+    const vars: string[] = [];
+    const lines: string[] = [];
+    for (let j = 1 + below(3); j > 0; j--) {
+      lines.push(`    v${j} = ${below(3) === 0 ? next(vars) : beside()}`);
+      vars.push(`v${j}`);
+    }
+    if (below(3) === 0) lines.push(`    say(${pick(["i", `if i % ${3 + below(30)} == 0 then ${small(vars)} else i`])})`);
+    return `${name}(i, a) => if i == 0 then a else\n${lines.join("\n")}\n    ${name}(i - 1, ${next(vars)})`;
+  };
+  return `${HEAD}told(x) =>\n  say(x)\n  x\nmix(x, y) => if x > y then x - y else mix(y + 3, x)\none(i) =>\n  t = timer.wait(i % 7)\n  t * 3 + 1\nsure(i, n) =>\n  claim(i != n)\n  i\n${loop("f")}\n${loop("g")}\nsay(f(${turns}, 1))\nsay(g(${turns}, ${pick(["2", `f(${1 + below(20)}, 3)`, "timer.wait(3)"])}))`;
+}
 const RANDOM = Number(process.env.WAITING ?? 40);
 const SEED = Number(process.env.SEED ?? 20261229);
-for (const part of [0, 1]) test(`programs that wait, made at random, do what they do on both kernels (${part + 1})`, async () => {
+for (const [part, what, made] of [[0, "programs that wait", waiting], [1, "other programs that wait", waiting], [2, "long chains of values that wait", chaining]] as const) test(`${what}, made at random, do what they do on both kernels`, async () => {
   const below = chance(SEED + part);
   const ends: Record<string, number> = {};
   let [lines, asked, done, differ, runs, otherWay] = [0, 0, 0, 0, 0, 0];
   type Did = { readonly lines: readonly string[]; readonly how: { readonly kind: string }; readonly asked: readonly string[] };
   const sorted = (did: Did) => [[...did.lines].sort(), did.how.kind, [...did.asked].sort()];
   for (let i = 0; i < RANDOM; i++) {
-    const text = waiting(below);
+    const text = made(below);
     const alone = await ran(text, "machine", 200_000);
     // What does not end soon is left out.
     if (alone.did.how.kind === "limit") continue;
     try {
-      const other = (await ran(text, "reference")).did;
+      const other = (await ran(text, "reference", 200_000)).did;
       // The two kernels do not write what waits apart from one another in one order always: that is Allegro's (proposals/README.md).
-      // It may find a refutation sooner than the machine, and then writes less.
-      if (alone.did.how.kind === "completed") assert.deepEqual(sorted(other), sorted(alone.did), "reference");
+      // It may find a refutation sooner than the machine, and then writes less. It evaluates on the host's stack, which a long chain may not fit.
+      if (alone.did.how.kind === "completed" && other.how.kind !== "limit") assert.deepEqual(sorted(other), sorted(alone.did), "reference");
       for (const v of ["compiled", "late", "deep", "checking", "stumbling"] satisfies Variant[]) {
         const { did } = await ran(text, v);
         // Where one answer lets two parts go on that have nothing to do with one another, compiled code may ask for what they wait for in another order. Lines are written in that of one of the kernels.

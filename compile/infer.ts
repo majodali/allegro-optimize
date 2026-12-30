@@ -103,6 +103,66 @@ export function aroundFirst(n: Node, f: Func): "fork" | "use" | undefined {
   const [here, inside] = [around(n, 0, f), aroundFirst(partsOf(n)[0], f)];
   return here === "fork" || inside === "fork" ? "fork" : here ?? inside;
 }
+/**
+ * Makes of a function one that tells whether it needs a parameter that waits and nothing else: what the machine would work out while that waits comes before it, so that a
+ * run which still ends at the parameter found nothing else in the way. False where that cannot be made. The function is changed, and is for nothing else then.
+ * Only primitives and choices may stand between the parameter and the function's value.
+ */
+export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): boolean {
+  if (f.captures.length > 0) return false;
+  const reading = new Map<Binding, boolean>();
+  /** True where an expression reads it. */
+  const reads = (n: Node): boolean => {
+    if (n.op === "param") return n.index === i;
+    if (n.op !== "bound") return partsOf(n).some(reads);
+    let r = reading.get(n.binding);
+    if (r === undefined) {
+      reading.set(n.binding, false);
+      reading.set(n.binding, (r = reads(n.binding.value)));
+    }
+    return r;
+  };
+  const done = new Set<Binding>();
+  /** The same expression, with what stands beside the parameter first; undefined where that cannot be told. */
+  const first = (n: Node): Node | undefined => {
+    if (!reads(n) || n.op === "param" || n.op === "structure" || n.op === "function") return n;
+    if (n.op === "bound") {
+      if (done.has(n.binding)) return n;
+      done.add(n.binding);
+      const value = first(n.binding.value);
+      if (value === undefined) return undefined;
+      n.binding.value = value;
+      return n;
+    }
+    if (n.op === "let") {
+      const body = first(n.body);
+      return body && { op: "let", body };
+    }
+    if (n.op === "stop") return first(n.args[0]);
+    // Structures are compared in full, their entries each for itself.
+    if (n.op !== "if" && n.op !== "prim" && !(n.op === "same" && around(n, n.args.length - 1, f) !== "fork")) return undefined;
+    const at = n.args.findIndex(reads);
+    const args: Node[] = [];
+    const before: Binding[] = [];
+    for (const [j, a] of n.args.entries()) {
+      const again = j > at && ((a.op === "param" && a.index === i) || (a.op === "bound" && n.args[at].op === "bound" && a.binding === (n.args[at] as typeof a).binding));
+      if (n.op !== "if" && j > at && !again && reads(a)) return undefined;
+      const own = first(a);
+      if (own === undefined) return undefined;
+      if (n.op === "if" || j <= at || again || harmless(a, f)) args.push(own);
+      else {
+        before.push(binding(own));
+        args.push({ op: "bound", binding: before[before.length - 1] });
+      }
+    }
+    // Each is evaluated by being compared.
+    return before.reduceRight<Node>((then, b) => ({ op: "if", args: [{ op: "same", args: [{ op: "bound", binding: b }, { op: "bound", binding: b }] }, then, { op: "refuse" }] }), { ...n, args } as Node);
+  };
+  const body = first(f.body);
+  if (body === undefined) return false;
+  f.body = body;
+  return true;
+}
 /** What may perform, from "nothing" up, until nothing changes. */
 function findPerforming(funcs: readonly Func[]): void {
   for (let changed = true; changed; ) {

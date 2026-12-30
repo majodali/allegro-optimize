@@ -40,11 +40,11 @@ Node 22, after `npm ci`.
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
 
-## Where it stands (2026-12-29)
+## Where it stands (2026-12-30)
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 226 of 226 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 229 of 229 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -60,14 +60,14 @@ Compiled code performs effects that answer at once (`output.write`) itself, wher
 nothing performs none again, and compares them. A loop that writes at each turn takes about a fifth of the machine's time or less.
 
 In programs that wait (`timer`, `http`) compiled code does what stands around each wait (2026-12-29, `compile/EFFECTS.md`, "Values that wait"). Only the machine waits: compiled code stops before one, or names the value it waits for and is asked again. Work of some size between waits takes about a
-fifth of the machine's time. **Loops that do next to nothing at each turn take 1.5 to 3 times the machine's time**, and most of them took about as long as it before.
+fifth of the machine's time. Loops that do next to nothing at each turn take about as long as on the machine, or down to half (2026-12-30, same file, "Long chains"): the machine holds only the values of a chain that wait. **Where each turn waits and the value is needed only at the end, they still take up to 1.5 times as long.**
 
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
 **Proposed next, not yet agreed:**
 
-The small loops that wait and now lose (a long chain of values put off, with waits in it), and the other things that still go to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
+What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
 
 **Open:**
 

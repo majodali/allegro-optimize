@@ -576,7 +576,8 @@ test("a cell filled later is waited for, and read once it is filled", () => {
   const c = k.cell();
   const r = k.evaluate(k.expression(f, [c, value(k, 1n)]), STEPS);
   assert.equal(k.kind(r.value), "expression");
-  assert.equal(enteredBy(k)!.needed, 0);
+  // It needs that alone, and is asked again then.
+  assert.equal(enteredBy(k)!.needed, 1);
   k.fill(c, value(k, 20n));
   assert.equal(k.advance().ended, "complete");
   assert.equal(integer(k, r.value), 43);

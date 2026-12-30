@@ -204,6 +204,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   const code = new WeakMap<Fn, ReturnType<typeof entry>>();
   /** The steps a call took for nothing so far, where it is to start again. By its arguments: calls of one function wait for one another. */
   const repeated = new WeakMap<readonly V[], number>();
+  /** The calls that waited for an effect or a cell, by their arguments. */
+  const waited = new WeakSet<readonly V[]>();
   /** True once what a function costs is paid. */
   const paid = (it: Known, fn: Fn): boolean => {
     // All that are compiled as one are paid for once.
@@ -320,8 +322,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     if ("value" in r) {
       entered.answered++;
       if (r.value instanceof Remaining) entered.parted++;
-      // Where little comes before what the machine goes on with, it does that sooner itself.
-      if (r.steps < FEW && (r.off || r.value instanceof Remaining)) failed();
+      // Where little comes before what the machine goes on with, it does that sooner itself. So it does with a call that waited for an effect and calls nothing then.
+      if (r.steps < (r.off || r.value instanceof Remaining ? FEW : waited.has(given) ? 2 : 0)) failed();
       else it.pause = 0;
       return r.value;
     }
@@ -332,6 +334,9 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     else {
       entered.needed++;
       repeated.set(given, all);
+      if (r.alone !== undefined) waited.add(given);
+      // It is further down a chain of values: the machine is spared those between.
+      if (r.alone !== undefined && !given.includes(r.needs)) it.pause = 0;
       return new Needed(r.needs, () => {
         failed();
         count(entered.left, "an argument it needs came to an effect, a wait or a refutation");

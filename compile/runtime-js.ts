@@ -20,7 +20,7 @@ const [MANY_CALLS, FEW] = [256, 16];
 /** After so many effects in one call, it stops where it next may ("stop" in ir.ts), and the machine forgets them. */
 const RELIEF = 4096;
 
-const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped, HUSH, SAID, STOP, HOLD, LATE } = HOST;
+const COMMON = `const { INEXACT, REFUSE, Sym, kinds, property, properties, spelling, symbolNamed, isPrimitive, atHand, tally, TOO_LONG, stopped, HUSH, SAID, STOP, HOLD, LATE, blocks } = HOST;
 // The steps left (Fuel, in index.ts). Work on bits costs one for each 64, as on the machine.
 const FUEL = HOST.fuel;
 function charge(bits) { if (bits >= 64) FUEL.spend(Math.floor(bits / 64)); }
@@ -72,7 +72,16 @@ function drive(cur) {
   const waits = [], before = WAITING.n;
   let v, filling;
   for (;;) {
-    const r = cur.next(v);
+    let r;
+    try {
+      r = cur.next(v);
+    } catch (e) {
+      // Those that wait are told what it waits for, each by the one inside it: a value put off is to know that it need not be tried again until then.
+      let why = e;
+      if (blocks(e)) for (let i = waits.length - 2; i >= 0; i -= 2) if (waits[i].throw !== undefined) try { waits[i].throw(why); } catch (outer) { why = outer; }
+      WAITING.n = before;
+      throw why;
+    }
     if (r.done) {
       v = r.value;
       if (filling !== undefined) { filling.v = v; filling.f = null; filling.d = undefined; }
@@ -315,13 +324,14 @@ function look(x) {
 // after. Nothing may need it, so it is given few steps, and stays put off where they do not do, or it refuses or decides a claim.
 function attempt(x) {
   if (x.hard) return undefined;
-  const { n, most, at } = CALLS, waiting = WAITING.n, { uses, forks, from } = HOLD;
+  const { n, most, at } = CALLS, waiting = WAITING.n, hush = HUSH.n, { uses, forks, from } = HOLD;
   try {
     FUEL.attempt(() => { force(x); });
   } catch (e) {
     if (!stopped(e)) throw e;
     x.hard = true;
     WAITING.n = waiting;
+    HUSH.n = hush;
     [HOLD.uses, HOLD.forks, HOLD.from] = [uses, forks, from];
   }
   CALLS.n = n;
