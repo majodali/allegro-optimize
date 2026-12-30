@@ -325,12 +325,12 @@ function performed(by: Prim, args: readonly unknown[], made: Made): unknown {
   if (w.fuel.trying) throw TOO_LONG;
   if (w.lent === undefined || w.hush.n > 0 || w.lasting.n > 0) throw new NotHanded("it performs an effect in a value that is put off");
   if (w.said.n >= MOST_SAID) throw new NotHanded("it performs too many effects");
-  const unsure = args.map((x) => {
+  const given_ = args.map((x) => {
     const c = made.fields && x instanceof made.Carrying ? x.value : x;
     if (c instanceof made.Structure || c instanceof made.Code) throw new NotHanded("it hands an effect a structure or a function");
     return given({ k: w.k }, c, "any", made) as unknown as V;
   });
-  const r = w.lent.perform(by, unsure);
+  const r = w.lent.perform(by, given_);
   if (r === undefined) throw new NotHanded("the answer of an effect is the machine's to tell");
   w.said.n++;
   w.said.rests.add(r.rest);
