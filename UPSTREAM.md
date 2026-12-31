@@ -22,6 +22,7 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 - `next/launch/clock.ts` (2026-12-30): the virtual clock keeps open waits in a heap, and does not go through all of them at each answer. The order is the same. Proposed to Allegro (`proposals/README.md`, 5).
 - `next/kernel/machine-evaluation.ts`: a value given back put off that was begun, and waits, goes on from there and is not asked for again from its start (2026-12-29).
 - `next/kernel/values.ts` and `machine-evaluation.ts` (2026-12-30): any value put off, and not only one given back so, may have been worked out by compiled code since (`worked` on `Lazy`), and is put in when it is next read.
+- `next/kernel/machine-tasks.ts`, `machine-evaluation.ts` and `machine-state.ts`: looking ahead while something waits, a value that is being worked out above is not taken for one that needs itself (`stopping`, 2026-12-31). Proposed to Allegro (`proposals/README.md`, 7).
 - `next/kernel/core.ts`: `decidedElsewhere` counts the claims compiled code decides.
 - `next/kernel/core.ts` and `values.ts`: the rule each metadata field is registered with is kept in `RULES`, for the compiler to
   read. The kernel itself does not use it.

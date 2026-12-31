@@ -633,12 +633,17 @@ function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, insi
   const { hush } = w;
   const [was, hold] = [hush.n, { ...w.hold }];
   hush.n++;
+  let at: NotWorkedOut | undefined;
+  // What it waits for, where it is needed itself. Something beside it may wait for the same: the machine then goes on with each in an order of its own, and may meet another refusal first.
+  const it = new probe.Thunk(() => {
+    throw (at = new NotWorkedOut(e.value, probe));
+  });
   try {
     if (w.crowded) throw new RangeError("crowded");
-    probe.value.code(...args.map((a) => waiting(a, probe, probe.reads)));
+    probe.value.code(...args.map((a, j) => (j === i ? it : waiting(a, probe, probe.reads))));
     return false;
   } catch (x) {
-    if (x instanceof NotWorkedOut) return x.value === e.value ? x.clean : x.clean && !waitsOrPerforms(x.value) && x.value;
+    if (x instanceof NotWorkedOut) return x.value === e.value ? x === at && x.clean : x.clean && !waitsOrPerforms(x.value) && x.value;
     // There is little left of the host's stack here. The probe of each value above would find the same, after as long a way down: the run is to begin again as code for deep recursion.
     if (inside && !made.deep && x instanceof RangeError) throw x;
     // Whatever else stands in its way, the machine comes to it.

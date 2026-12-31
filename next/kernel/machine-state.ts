@@ -362,6 +362,8 @@ export const makeState = () => {
     evaluating: false,
     /** The unfilled cells met while evaluating ahead: what is held will come to wait for them. */
     seenAhead: undefined as Set<CellV> | undefined,
+    /** While a frame is told that what it needs waits: true for a value that a frame above it is working out. That one is about to be a task's, and waits too. */
+    stopping: undefined as ((v: Lazy) => boolean) | undefined,
     numbers: 0,
     /** The task whose value each value being worked out will be. */
     taskOf: new WeakMap<Lazy, Task>(),

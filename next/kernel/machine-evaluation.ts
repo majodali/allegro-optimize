@@ -667,7 +667,7 @@ export function makeEvaluation(m: MachineState) {
       }
       // A value that needs itself has no value: `n = n + 1`, read, would never end.
       // Unless a task that waits is working it out: then it is that task's to give, and still waits.
-      if (v.busy) return taskOf.has(v) ? v : new Refuted("a value that needs itself to be known", undefined);
+      if (v.busy) return taskOf.has(v) || m.stopping?.(v) === true ? v : new Refuted("a value that needs itself to be known", undefined);
       if (m.finals?.has(v)) {
         // What is left of it may be something a branch around this use knows the value of.
         const told = ru.consulted(v);

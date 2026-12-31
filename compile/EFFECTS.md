@@ -448,6 +448,16 @@ What is left is what it takes to hand each function over for one call. The other
 
 **So these still take longer than on the machine**: functions put together by another, 1.1 to 1.4 times, and lists read once with one wait, 1.7 to 2 times. Both grow with the length alone.
 
+### Which refusal is told
+
+2026-12-31. Where several parts refuse once what they wait for is there, the machine gives the reason of the one it goes on with first, and that is often not the first as written. Compiled code gave another where **two things a call is given wait for the same**, as in `rt(t, k - 1, z + bits.length(bits.slice(t, ...)))`, with `t` an entry of a structure: it found that the value was all the call needed,
+so the machine waited for that alone and then went through the call in order. `needsOnly` now says so only where what waits is needed itself, and nothing beside it waits for the same. That costs such a loop a third question at each turn where all is compiled at once, and no time that could be measured as programs run.
+
+Programs made at random so that many parts refuse, about two in three of them refuted, showed two more things:
+
+- **A correct program was refuted**, with "a value that needs itself to be known": `then(w(2, v), 100 / v)` where `v` waits. That is a fault of the machine, which compiled code met more often. It is mended (`stopping` in `machine-state.ts`), and proposed to Allegro (`proposals/README.md`, 7).
+- **About 1 in 100 of them still differ**, all refuted on both: another reason, a wait that was not asked for, or a line that is written before the refutation or is not. Small ones do not. Seen where calls stand in one another around what waits: most likely compiled code waits for the value itself where the machine waits for one part after another, so another part comes first. In what order such parts go on is laid down nowhere (`proposals/README.md`, 6).
+
 ### What guards against a line lost or written twice
 
 - What guards effects that answer at once does so here (above): each is kept with its answer, met again and compared.

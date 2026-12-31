@@ -183,7 +183,8 @@ test("a loop that waits at each turn costs the machine a question or two a turn,
     const text = `${HEAD}go(i, a) => if i == 0 then a else\n${body}\nsay(go(1500, 1))`;
     const [r, alone] = [await ran(text, "compiled"), await ran(text, "machine")];
     assert.deepEqual(r.did, alone.did, what);
-    assert.ok(r.entered!.asked < (what === "names between" ? 3100 : 1600), `${what}: ${r.entered!.asked} calls`);
+    // `c` and `b` wait for the same: the machine goes on with both in an order of its own, so it is not told that the wait is all there is. That is one more question.
+    assert.ok(r.entered!.asked < (what === "names between" ? 4600 : 1600), `${what}: ${r.entered!.asked} calls`);
     // Whoever goes down 1,500 values finds the host's stack too small.
     assert.equal(r.deepened, 0, what);
   }
@@ -474,4 +475,33 @@ test("a loop that waits, and goes far into what waits only at its end, stops bef
   const text = `${HEAD}comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\ngo(i, a) => if i == 0 then a else\n    s = mk(3000, (x) => x)\n    t = timer.wait(i)\n    go(i - 1, s((a + t) % 1009))\nsay(go(4, 0))`;
   const [alone, calling] = [await ran(text, "machine"), await ran(text, "usual")];
   assert.deepEqual([calling.did, calling.deepened], [alone.did, 0]);
+});
+
+test("where several refuse once what they all wait for is there, the machine's reason is given", async () => {
+  // Compiled code said that the value was all the call needed. So it was, but the machine starts both sides of each sum, and goes on with them in an order of its own.
+  const reads = "rt(t, k, z) => if k == 0 then z else rt(t, k - 1, (z + bits.length(bits.slice(t, k * 8 - 8, k * 8)) * k) % 1009)\nmk(n, a) => if n == 0 then a else mk(n - 1, a ++ int.text(timer.wait(n % 4)))\n";
+  for (const call of ["o = {a: mk(20, \"\"), b: 1}\ng(o) => rt(o.a, 12, o.b)\nsay(g(o))", "g(a, b) => rt(a, 12, b)\nsay(g(mk(20, \"\"), 1))", "x = mk(20, \"\")\nsay(rt(x, 12, bits.length(x)))"]) {
+    const alone = await ran(`${HEAD}${reads}${call}`, "machine");
+    assert.equal(alone.did.how.kind, "refuted");
+    for (const variant of ["compiled", "deep", "late", "usual"] as const) assert.deepEqual((await ran(`${HEAD}${reads}${call}`, variant)).did, alone.did, `${variant}: ${call}`);
+  }
+});
+
+test("what follows may read the value that the first part of `then` is still working out", async () => {
+  // While the first waits, the machine looks ahead at the second. It took a value in the midst of being worked out for one that needs itself, and refuted a correct program. Compiled code asks for such values more often.
+  const v = "v = 3 + timer.wait(1)\n";
+  for (const [text, lines] of [
+    [`${v}say(then(v, 100 / v))`, ["25"]],
+    [`f(v) => then(w(2, w(3, v)), 100 / v) + 100 / v\n${v}say(f(v))`, ["50"]],
+    [`rs(v, k, z) => if k == 0 then z else rs(v, k - 1, then(w(2, v), v) + 1)\n${v}say(rs(v, 2, 0))`, ["5"]],
+    [`${v}u = then(v, timer.wait(v))\nsay(then(u, then(then(u, v), u + v)))`, ["8"]],
+    // One that does need itself has no value still.
+    ["n = then(timer.wait(1), n + 1)\nsay(n)", []],
+    ["v = timer.wait(1) + 3\nn = then(v, n + v)\nsay(n)", []],
+    ["n = then(3 + timer.wait(1), m)\nm = n + 1\nsay(then(m, n))", []],
+  ] as const) for (const variant of ["machine", "reference", "compiled", "deep", "late", "usual"] as const) {
+    const { did } = await ran(HEAD + text, variant);
+    assert.deepEqual([did.lines, did.how.kind], [lines, lines.length > 0 ? "completed" : "refuted"], `${variant}: ${text}`);
+    if (lines.length === 0) assert.match((did.how as { reason?: string }).reason ?? "", /needs itself/);
+  }
 });

@@ -1,0 +1,67 @@
+diff --git a/next/kernel/kernel-evaluation.test.ts b/next/kernel/kernel-evaluation.test.ts
+index 60e5307..20573f3 100644
+--- a/next/kernel/kernel-evaluation.test.ts
++++ b/next/kernel/kernel-evaluation.test.ts
+@@ -557,6 +557,16 @@ test("a binding that needs its own value is refuted, and a function or a structu
+   assert.equal(k.bitsOf(looped.value).bytes[7], 2);
+ });
+ 
++// What waits is moved into a task of its own only after the look ahead: until then it is being worked out, and does not need itself.
++test("looking ahead, a value that the first part of `then` is working out waits, and does not need itself", () => {
++  const { k, add, call, kp } = setup();
++  const [c, v] = [k.cell(), k.symbol("t.v")];
++  const r = k.evaluate(within(k, [[v, call(add, c, byte(k, 3))]], call(kp("then"), v, call(add, v, v))));
++  assert.equal(r.refuted, false);
++  k.fill(c, byte(k, 1));
++  assert.equal(num(k, k.current(r.value)), 8);
++});
++
+ // ---- A stream is a value ----------------------------------
+ //
+ // Nothing in the kernel is for streams. These tests hold that a structure whose entries
+diff --git a/next/kernel/machine-evaluation.ts b/next/kernel/machine-evaluation.ts
+index e70a9c4..6d4467a 100644
+--- a/next/kernel/machine-evaluation.ts
++++ b/next/kernel/machine-evaluation.ts
+@@ -598,7 +598,7 @@ export function makeEvaluation(m: MachineState) {
+       }
+       // A value that needs itself has no value: `n = n + 1`, read, would never end.
+       // Unless a task that waits is working it out: then it is that task's to give, and still waits.
+-      if (v.busy) return taskOf.has(v) ? v : new Refuted("a value that needs itself to be known", undefined);
++      if (v.busy) return taskOf.has(v) || m.stopping?.(v) === true ? v : new Refuted("a value that needs itself to be known", undefined);
+       if (m.finals?.has(v)) {
+         // What is left of it may be something a branch around this use knows the value of.
+         const told = ru.consulted(v);
+diff --git a/next/kernel/machine-state.ts b/next/kernel/machine-state.ts
+index 1509760..d4902de 100644
+--- a/next/kernel/machine-state.ts
++++ b/next/kernel/machine-state.ts
+@@ -334,6 +334,8 @@ export const makeState = () => {
+     evaluating: false,
+     /** The unfilled cells met while evaluating ahead: what is held will come to wait for them. */
+     seenAhead: undefined as Set<CellV> | undefined,
++    /** While a frame is told that what it needs waits: true for a value that a frame above it is working out. That one is about to be a task's, and waits too. */
++    stopping: undefined as ((v: Lazy) => boolean) | undefined,
+     numbers: 0,
+     /** The task whose value each value being worked out will be. */
+     taskOf: new WeakMap<Lazy, Task>(),
+diff --git a/next/kernel/machine-tasks.ts b/next/kernel/machine-tasks.ts
+index 9734ed0..f03b41f 100644
+--- a/next/kernel/machine-tasks.ts
++++ b/next/kernel/machine-tasks.ts
+@@ -248,7 +248,14 @@ export function makeTasks(m: MachineState) {
+       const c = frames[i].ctl;
+       if (c === undefined) continue;
+       if (c.onSuspend !== undefined) {
+-        const answer = atLevel(frames, i, c.onSuspend);
++        const before = m.stopping;
++        m.stopping = (v) => frames.some((f, j) => j > i && f.ctl?.lazy === v) || before?.(v) === true;
++        let answer: V | undefined;
++        try {
++          answer = atLevel(frames, i, c.onSuspend);
++        } finally {
++          m.stopping = before;
++        }
+         if (answer !== undefined) {
+           shelve(frames, i + 1, on, undefined);
+           return { error: new Signal(answer) };

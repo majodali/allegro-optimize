@@ -254,7 +254,14 @@ export function makeTasks(m: MachineState) {
       const c = frames[i].ctl;
       if (c === undefined) continue;
       if (c.onSuspend !== undefined) {
-        const answer = atLevel(frames, i, c.onSuspend);
+        const before = m.stopping;
+        m.stopping = (v) => frames.some((f, j) => j > i && f.ctl?.lazy === v) || before?.(v) === true;
+        let answer: V | undefined;
+        try {
+          answer = atLevel(frames, i, c.onSuspend);
+        } finally {
+          m.stopping = before;
+        }
         if (answer !== undefined) {
           shelve(frames, i + 1, on, undefined);
           return { error: new Signal(answer) };

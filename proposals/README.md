@@ -15,10 +15,11 @@ git apply <this repository>/proposals/look-ahead.patch
 | 4 | Compiled code as a third kernel variant | a design to rule on | this repository | large |
 | 5 | The launcher goes through everything that waits, for each answer | speed | no patch yet: `waitsFor` in this repository | about 60 lines |
 | 6 | In what order independent parts go on after an answer is written nowhere | a question | | |
+| 7 | A correct program is refuted: a value that waits is taken for one that needs itself | fault | `then-waits.patch` | about 10 lines and a test |
 
-1 to 3 and 5 are independent of the compiler. The order proposed is 1, 2, 3, 5; 4 needs a plan of its own.
+1 to 3, 5 and 7 are independent of the compiler. The order proposed is 7, 1, 2, 3, 5; 4 needs a plan of its own.
 
-**Checked, with all three patches in:** Allegro's own suite gives 1,530 passed, its 10 `TODO` tests failing as expected, and one failure that is not the patches':
+**Checked, with patches 1 to 3 in:** Allegro's own suite gives 1,530 passed, its 10 `TODO` tests failing as expected, and one failure that is not the patches':
 `next/tools/measure.test.ts` needs the package `ts-compiler`, which was not installed here, and fails so without them too. The records made with patch 1 are the same, byte for byte.
 
 ## 1. Looking ahead takes steps that double with each name
@@ -177,3 +178,25 @@ another order. In about 2% of random programs that wait they did. They may also 
 
 Nothing in the corpus shows which is meant. If the order is to be a promise, it needs a rule and a program that holds it; if not, a word that programs must not rest on it. Compiled code here gives the machine's order in all but about 1 of 200
 such programs.
+
+## 7. A correct program is refuted: a value that waits is taken for one that needs itself
+
+Found 2026-12-31, at the pin `0961dd86`, with no compiled code. `then-waits/then-waits.alg`:
+
+```
+input late
+v = 3 + late
+then(v, 100 / v)
+```
+
+From an Allegro checkout, with the path of that file:
+
+- `npx tsx next/launch/allegro.ts run <file> --language allegretto --input late=1` completes.
+- the same with `--later late=1` is refuted: "a value that needs itself to be known".
+
+So the outcome rests on when an answer comes, which "The same program and the same information give the same result" rules out. The former reference kernel completes both.
+
+**Why.** While the first part of `then` waits, the second is looked at ahead (`onSuspend` in `thenGen`). `suspend` in `machine-tasks.ts` calls that before it moves the frames above into a task. The value those frames are working out is busy and has no task yet, and so is taken for one that needs itself. Where a primitive takes the value,
+as in `then(v + 1, 100 / v)`, it already has a task of its own and all is well, which may be why it was not seen.
+
+**The patch** says, while the hook runs, which values the frames above it are working out: those wait. A value that does need itself, as `n = then(late, n + 1)`, is worked out by a frame below, and is refuted as before. All 310 of the kernel's tests pass with it, and the one it adds fails without it. So do they on `7e0a11e8` with the other three patches in (314). The other tests of Allegro were not run.
