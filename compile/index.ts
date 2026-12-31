@@ -64,6 +64,9 @@ class Fuel {
   /** The steps that may go into such values, and how many were taken when they were last added to. */
   private spare = SPARE;
   private seen = 0;
+  /** The steps that went into trying such values, in all, and how many were tried. */
+  tried = 0;
+  tries = 0;
   /**
    * Works out what nothing may need, in few steps: half of those to spare, which grow by one for each four that are taken otherwise. They are not counted.
    * It throws where they do not do.
@@ -80,7 +83,10 @@ class Fuel {
     try {
       f();
     } finally {
-      this.spare -= some - Math.max(0, this.n);
+      const took = some - Math.max(0, this.n);
+      this.spare -= took;
+      this.tried += took;
+      this.tries++;
       this.trying = false;
       this.n = n;
     }
@@ -1333,6 +1339,8 @@ function told(w: World, lent: Lent, made: Made): boolean | undefined {
 
 /** How often a call did not fit on the host's stack, and ran again as code for deep recursion. */
 export const deepened = (k: Kernel): number => worldOf(k).deepened ?? 0;
+/** The values tried that nothing may have needed, and the steps that took. */
+export const triedBy = (k: Kernel): readonly [number, number] => [worldOf(k).fuel.tries, worldOf(k).fuel.tried];
 /** For tests: compiled code of this kernel is not tried on the host's stack first. */
 export const startDeep = (k: Kernel): void => {
   worldOf(k).deep = true;

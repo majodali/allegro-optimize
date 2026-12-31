@@ -254,6 +254,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   const code = new WeakMap<Fn, ReturnType<typeof entry>>();
   /** The steps a call took for nothing so far, where it is to start again. By its arguments: calls of one function wait for one another. */
   const repeated = new WeakMap<readonly V[], number>();
+  /** What a call that needs what waits cost so far, by its arguments. */
+  const asking = new WeakMap<readonly V[], number>();
   /** The calls that waited for an effect or a cell, by their arguments. */
   const waited = new WeakSet<readonly V[]>();
   /** True once what a function costs is paid. */
@@ -379,16 +381,17 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     wasted = 0;
     const r = call(given, steps, turn);
     if ("spent" in r) return lent.spent();
+    /** What it cost so far. A call that needs what waits owes nothing until it is asked again: in a loop that waits all of them are open before the first is answered. */
+    const cost = (asking.get(given) ?? 0) + 1 + wasted / FOR_NOTHING;
     if ("value" in r) {
       entered.answered++;
       if (r.value instanceof Remaining) entered.parted++;
       // Where little comes before what the machine goes on with, it does that sooner itself. So it does with a call that waited for an effect and calls nothing then.
       if (r.steps < (r.off || r.value instanceof Remaining ? FEW : waited.has(given) ? 2 : 0)) failed();
       else it.pause = 0;
-      pays(1 + wasted / FOR_NOTHING, r.steps);
+      pays(cost, r.steps);
       return r.value;
     }
-    pays(1 + wasted / FOR_NOTHING, 0);
     const all = (repeated.get(given) ?? 0) + wasted;
     if ("why" in r) count(entered.left, r.why);
     else if (turn >= TURNS || all > REPEATED_ANYWAY + REPEATED * wasted) count(entered.left, "it starts again too often");
@@ -396,14 +399,22 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     else {
       entered.needed++;
       repeated.set(given, all);
-      if (r.alone !== undefined) waited.add(given);
+      if (r.alone !== undefined) {
+        asking.set(given, cost);
+        waited.add(given);
+      } else {
+        pays(cost, 0);
+        asking.delete(given);
+      }
       // It is further down a chain of values: the machine is spared those between.
       if (r.alone !== undefined && !given.includes(r.needs)) it.pause = 0;
       return new Needed(r.needs, () => {
         failed();
+        if (r.alone !== undefined) pays(cost, 0);
         count(entered.left, "an argument it needs came to an effect, a wait or a refutation");
       }, r.alone);
     }
+    pays(cost, 0);
     // Each call the machine goes on to make needs less of the stack, and a run costs far less than it does on the machine.
     failed("why" in r && r.why === TOO_DEEP ? Math.floor(wasted / 16) : Infinity);
     // One that went far and came to a wait is likely one of a chain, and so are the next ones, that would each go down it.

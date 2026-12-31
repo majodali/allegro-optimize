@@ -505,3 +505,26 @@ test("what follows may read the value that the first part of `then` is still wor
     if (lines.length === 0) assert.match((did.how as { reason?: string }).reason ?? "", /needs itself/);
   }
 });
+
+test("work on what waits, turn after turn, is not left to the machine, nor tried again and again before it is there", async () => {
+  for (const [what, body, turn] of [
+    ["a call", "    go(i - 1, w(20, a + t))", 3],
+    ["two, one after the other", "    b = w(20, a + t)\n    c = w(20, b + t)\n    go(i - 1, (c * 3 + b) % 1009)", 6],
+    ["one in the other", "    go(i - 1, w(20, w(20, a + t)))", 4],
+    ["one that two read", "    b = w(20, a + t)\n    go(i - 1, (b * 3 + b) % 1009)", 4],
+  ] as const) {
+    const text = (n: number): string => `${HEAD}go(i, a) => if i == 0 then a else\n    t = timer.wait(i)\n${body}\nsay(go(${n}, 1))`;
+    await same(text(30), 200);
+    const alone = await ran(text(300), "machine");
+    // All calls are open before the first is answered. What they cost was taken for a loss, and the machine then asked about 20 times for each call at each turn.
+    const usual = await ran(text(300), "usual");
+    assert.deepEqual(usual.did, alone.did, what);
+    assert.ok(usual.entered!.asked < 300 * turn + 50, `${what}: ${usual.entered!.asked} questions`);
+    // Each turn tried all turns before it, to the last step it may.
+    for (const variant of ["compiled", "deep"] as const) {
+      const { did, tried } = await ran(text(300), variant);
+      assert.deepEqual(did, alone.did, `${what}, ${variant}`);
+      assert.ok(tried[0] < 300 * 8 && tried[1] < 300 * 200, `${what}, ${variant}: ${tried[0]} tries, ${tried[1]} steps`);
+    }
+  }
+});

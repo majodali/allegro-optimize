@@ -145,7 +145,7 @@ being changed. Each function is compiled once for code that meets fields and onc
 
 - **What a loop starts from may be what a call gives** (2026-12-29). In `fold(f, n, g(x))` nothing says that `g(x)` is needed: it may refuse, or never end. While it was put off, so was all that was made of it, turn after turn. Now it is
   tried when something is first to be made of it (`attempt` in `runtime-js.ts` and `index.ts`), and stays put off where it refuses, decides a claim, needs the machine or takes too long. So does each value put off that a later turn reads.
-  - **How long.** Half of the steps to spare. Those are 262,144 at first, and grow by one for each four taken otherwise. Each value is tried once, and what reads one that was not to be had is not had either.
+  - **How long.** Half of the steps to spare. Those are 262,144 at first, and grow by one for each four taken otherwise. Each value is tried once, and what reads one that was not to be had is not had either. Since 2026-12-31 each value on the way there is marked too, and what is made of one is not tried (`EFFECTS.md`, "Loops that wait and then call").
   - **These steps are not counted**, nor is a long text joined there. So a program may count some 262,144 steps fewer than it takes, and a quarter of what it counts. A budget still ends one that goes on.
   - **A call the machine hands over put off** is tried too, by the compiled code of what it calls (`calledHere`), three times at most. The machine lends the function where its name was not read yet (`named` in `machine-enter.ts`).
 

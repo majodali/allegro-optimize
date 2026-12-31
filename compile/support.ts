@@ -16,7 +16,7 @@ import { http, type Transport } from "../next/launch/http.js";
 import { nextTurn, virtualClock, type Clock } from "../next/launch/clock.js";
 import type { CapabilityImplementation } from "../next/launch/launcher.js";
 import { createChecking, createCompiling, enteredBy } from "./enter.js";
-import { compile, deepened, startCrowded, startDeep, startStumbling, type Compiled } from "./index.js";
+import { compile, deepened, startCrowded, startDeep, startStumbling, triedBy, type Compiled } from "./index.js";
 
 export const STEPS = { steps: 50_000_000 };
 
@@ -265,7 +265,7 @@ export async function ran(text: string, variant: Variant, budget?: number, leave
     target: { capabilities: [leaves ? left : output, ...capabilities], primitives: shipped },
   });
   const { steps, ...how } = end as typeof end & { steps?: number };
-  return { did: { lines, how, asked }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), claims: rest.result!.claims };
+  return { did: { lines, how, asked }, steps: steps ?? 0, entered: enteredBy(k!), deepened: deepened(k!), tried: triedBy(k!), claims: rest.result!.claims };
 }
 /** Runs a program on the machine alone and calling compiled code. It must do the same, in no more steps, and so also with a budget of as many as the machine took. `spare`: how many steps more it may take, for an argument asked for before the machine reads it. */
 export async function same(text: string, spare = 0, leaves = false) {

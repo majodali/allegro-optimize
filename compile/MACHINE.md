@@ -82,6 +82,7 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
    and what is done for nothing a sixth of its steps, with the values gone through on the way down a chain. One that owes 64 steps is left alone, and one that has made good for what it owes begins anew. One call owes 16 at most: a long run
    to the first wait is often what makes the next one pay, and without that lists read by a call that calls itself took three to ten times as long. It is counted in steps, and not by a clock, so that two runs of a program do the same.
    One step is about what the machine does in 10 to 25 microseconds, and a tiny call of compiled code took 25, half of that to set up and to ask twice.
+   A call that needs what waits is charged when it is asked again (2026-12-31): in a loop that waits, all are open before the first is answered.
 9. **A function made in a body that applies primitives alone, and fewer than 32 parts of them, is not entered** (2026-12-30, `small`), as `(x) => (x * 3 + n) % 1009`: each one made is set up anew, which takes more than the machine does for it. Compiled code that calls one still compiles it in.
    And a function too large for the credit is sized again once the credit has doubled, and not after a quarter more.
 

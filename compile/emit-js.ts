@@ -352,7 +352,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       } else if (evaluated.includes("yield")) off = `put_off(function* () { return ${evaluated}; }${f.leftOf === undefined ? "" : `, () => ${leftBy(n, held)}`})`;
       else off = f.leftOf === undefined ? `new Thunk(() => ${evaluated})` : `new Thunk((w) => w ? ${leftBy(n, held)} : ${evaluated})`;
     }
-    return at === undefined ? off : `((q = ${at}) !== undefined ? q : ${off})`;
+    return at === undefined ? off : at.includes("seen(") ? `((MISS.n = 0, q = ${at}) !== undefined ? q : late(MISS.n, ${off}))` : `((q = ${at}) !== undefined ? q : ${off})`;
   };
 
   /** Code of what is left of an expression that is not evaluated, for the machine; or undefined where it cannot have it. */

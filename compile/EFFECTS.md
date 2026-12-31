@@ -389,6 +389,24 @@ Compiled code's share of the machine's time, medians of three processes with fiv
 
 Tried, and not kept: to ask less often for values that turn out small (fewer questions and no less time, and calls elsewhere were left to the machine), and to give a name that one value alone reads along with that value, so that the machine holds one value a turn and not three (half the questions, and slower with 8,000 turns).
 
+### Loops that wait and then call
+
+2026-12-31. A loop whose turns wait and then call a function that does some work took 1.1 to 1.5 times as long as on the machine, though such work is what compiled code is for. Two causes, both mended:
+
+- **Compiled code was taken not to pay, and left to the machine.** All calls of such a loop are open before the first is answered, and each was charged as a loss when it came to its wait. A call that needs what waits now owes what it cost only when it is asked again, or comes to nothing (`asking` in `enter.ts`).
+  That holds for waits alone: a call that needs what the machine merely has not worked out yet is charged at once, as before.
+- **Each turn tried all the turns before it.** A value put off is tried early, so that a loop does not pile up (`attempt`). Here that ends at a wait, and only the value tried was marked. Now each value on the way is (`inVain`, `allHard` in `runtime-js.ts`), and one made of a marked value is marked from the start
+  (`late`). That took time with the square of the turns, up to the limit there is to such tries, some 100 ms.
+
+Each turn waits, then calls a function of 20 turns, once or twice. Compiled code's share of the machine's time, plain JavaScript:
+
+| | 200 turns, before | now | 1,000 turns, before | now |
+|---|---|---|---|---|
+| one call | 1.51 | 0.33 | 1.08 to 1.12 | 0.25 to 0.29 |
+| two, one after the other | 1.37 | 0.35 | 1.11 to 1.17 | 0.26 to 0.27 |
+
+Of 10 faults planted, a control beside them, 6 were caught. The others cost time alone: a call that waited and is not charged at all, two that mark a value on the way less or more often, and one that takes a try short of steps for one in vain. About 2,500 random programs did what they do on the machine, one claim count apart, and 2,400 made to refuse in many places differ just where they did before.
+
 ### Shapes that were slow
 
 2026-12-30. Some 27 ways of building a value were each tried in 13 places among waits, lines and claims, to find what is slower than on the machine. Four shapes took time that grew with the square of their length, and each is mended:

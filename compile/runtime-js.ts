@@ -43,9 +43,15 @@ function entry(o, name, t) {
   return v;
 }
 function force(t) {
-  if (t.v === undefined) { if (FUEL.trying) tried(t); t.v = t.f(); t.f = null; t.d = undefined; }
+  if (t.v === undefined) { t.v = FUEL.trying ? tryIt(t) : t.f(); t.f = null; t.d = undefined; }
   return t.v;
 }
+function tryIt(t) {
+  tried(t);
+  try { return t.f(); } catch (e) { if (inVain(e)) t.hard = true; throw e; }
+}
+// True where a value that was tried is not to be had however many steps it is given: something in it is not. Each value on the way there is told, or the next that reads one goes all the way again.
+function inVain(e) { return FUEL.n > 0 && !(e instanceof RangeError) && stopped(e); }
 // While a value is tried, each other that it needs is a step, and one that was not to be had is not tried again.
 function tried(t) { if (t.hard || --FUEL.n < 0) throw TOO_LONG; }
 // Counts the places a call may stop at, and is true where it is to: at the one it was told, or after many effects.
@@ -68,6 +74,11 @@ function F(x) { return x instanceof Thunk ? force(x) : x; }
 // Code for deep recursion is made of generators, which yield each call, and each value put off that they need, to be
 // worked out here. So what waits is kept in a list, and not on the host's stack.
 const WAITING = { n: 0 };
+// Each value that is being worked out here is not to be had: \`inVain\`.
+function allHard(waits, filling) {
+  if (filling !== undefined) filling.hard = true;
+  for (let i = 1; i < waits.length; i += 2) if (waits[i] !== undefined) waits[i].hard = true;
+}
 function drive(cur) {
   const waits = [], before = WAITING.n;
   let v, filling;
@@ -79,6 +90,7 @@ function drive(cur) {
       // Those that wait are told what it waits for, each by the one inside it: a value put off is to know that it need not be tried again until then.
       let why = e;
       if (blocks(e)) for (let i = waits.length - 2; i >= 0; i -= 2) if (waits[i].throw !== undefined) try { waits[i].throw(why); } catch (outer) { why = outer; }
+      if (FUEL.trying && inVain(e)) allHard(waits, filling);
       WAITING.n = before;
       throw why;
     }
@@ -93,7 +105,7 @@ function drive(cur) {
       if (++WAITING.n > ${DEEPEST}) { WAITING.n = before; throw new RangeError("too many calls wait"); }
       waits.push(cur, filling);
       v = undefined;
-      if (r.value instanceof Thunk) { if (FUEL.trying) tried(r.value); filling = r.value; cur = filling.d(); } else { filling = undefined; cur = r.value; }
+      if (r.value instanceof Thunk) { if (FUEL.trying) { if (r.value.hard) allHard(waits); tried(r.value); } filling = r.value; cur = filling.d(); } else { filling = undefined; cur = r.value; }
     }
   }
 }
@@ -315,7 +327,15 @@ function floatText(x) { return x !== x ? "nan" : x === Infinity ? "inf" : x === 
 
 // What can be told without evaluating anything, and undefined where it cannot: an entry or an argument
 // that is already there to be worked out is, so what is put off does not pile up.
-function seen(x) { return x instanceof Thunk ? x.v === undefined && !x.looked ? look(x) : x.v : x; }
+// \`MISS\`: how many were asked for that were tried and are not to be had. What is put off as it reads one is not tried itself (\`late\`): in a loop that would be once a turn.
+const MISS = { n: 0 };
+function seen(x) {
+  if (!(x instanceof Thunk)) return x;
+  if (x.v === undefined && !x.looked) { const { n } = MISS; look(x); MISS.n = n; }
+  if (x.v === undefined && x.hard) MISS.n++;
+  return x.v;
+}
+function late(missed, t) { if (missed > 0) t.hard = true; return t; }
 function look(x) {
   x.looked = true;
   return x.from !== undefined && atHand(x.from) ? force(x) : attempt(x);
