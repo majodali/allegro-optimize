@@ -407,6 +407,35 @@ Each turn waits, then calls a function of 20 turns, once or twice. Compiled code
 
 Of 10 faults planted, a control beside them, 6 were caught. The others cost time alone: a call that waited and is not charged at all, two that mark a value on the way less or more often, and one that takes a try short of steps for one in vain. About 2,500 random programs did what they do on the machine, one claim count apart, and 2,400 made to refuse in many places differ just where they did before.
 
+### Lists that are read with a wait
+
+2026-12-31. A list that is built, and then read by a loop whose state waits, as in `rd(xs, n, timer.wait(3))`, took 1.4 to 2.7 times as long as on the machine. Four causes, all mended:
+
+- **Compiled code could not say that the wait was all a loop needs.** A changed copy of a function (`asProbe` in `infer.ts`) works out all else first, and tells. It went through primitives and choices alone. Now it goes through calls too, each function changed for the one parameter that waits, so for loops and for functions that call themselves.
+  Not where one of them waits or performs itself.
+- **It stopped where the read ended, not where it began.** What each turn had made of the wait then went to the machine by itself. A function whose probe can tell says where it begins (`STOP.into`), and the run stops there: the read is asked for by itself, and gone through once.
+- **The probe did not fit on the host's stack** at some 6,000 entries. It then runs again as code for deep recursion (`deepProbe`).
+- **A name for a structure was taken to wait for what the structure holds**, as `o` in `rd(o.a, n, o.b)` with a wait in `o.b`. All that rested on `o` counted as waiting, and each turn became a question: 697 for a list of 700, and now 5.
+
+Compiled code's share of the machine's time, plain JavaScript, best of 6 rounds in two processes, before and after in turns, for 1,200 entries:
+
+| | one wait, before | now | in a loop that waits, before | now | held by such a loop, before | now | the wait in a structure, before | now |
+|---|---|---|---|---|---|---|---|---|
+| built from its end | 1.54 | 0.35 | 1.02 | 0.41 | 0.83 | 0.28 | 1.13 | 0.35 |
+| built as it is read | 2.68 | 0.44 | 1.17 | 0.47 | 1.04 | 0.34 | 1.51 | 0.48 |
+| endless | 2.38 | 0.48 | 1.35 | 0.37 | 1.49 | 0.36 | 1.43 | 0.51 |
+| entries by place | 1.49 | 0.23 | 0.97 | 0.35 | 1.12 | 0.28 | 1.33 | 0.21 |
+| a text | 1.53 | 0.14 | 0.95 | 0.25 | 1.17 | 0.22 | 0.81 | 0.36 |
+
+For 6,000 entries it is 0.23 to 0.49, and was 0.46 to 2.06. For 300 it is mostly 0.3 to 1.0, where compiling takes most of the time. The parser and the typed program take as long as before.
+
+**Still slower than on the machine**, all at 300 entries: functions put together by another (1.3 to 2.4 times), folds with few turns (up to 3.3, some 20 to 40 ms in all), small trees that are looked up (up to 2.2), and a list handed to a function that is a value (up to 4.3 for one built from its end).
+
+What was tried and dropped: `mayPerform` (`reach.ts`) going through only the entry that is read, and not the whole structure. It brought nothing beside the fourth change, and its first form did not end on two random programs of the suite. One of them, cut down, is now a test of its own.
+
+Of 16 faults planted, a control beside them, 9 were caught. The others concern when a probe is tried and what it tells. Five of them were run on about 1,150 random programs each as well, and changed no line, error or wait. About 5,500 random programs did what they do on the machine, a few claim counts apart in ones that are refuted;
+2,400 made to refuse in many places differ about as often as before.
+
 ### Shapes that were slow
 
 2026-12-30. Some 27 ways of building a value were each tried in 13 places among waits, lines and claims, to find what is slower than on the machine. Four shapes took time that grew with the square of their length, and each is mended:
@@ -464,7 +493,7 @@ Over all 324 shapes and places that both answered, with 600 links, 37 took more 
 
 What is left is what it takes to hand each function over for one call. The other shapes, the parser and the typed program take as long as before.
 
-**So these still take longer than on the machine**: functions put together by another, 1.1 to 1.4 times, and lists read once with one wait, 1.7 to 2 times. Both grow with the length alone.
+**So these still take longer than on the machine**: functions put together by another, 1.1 to 1.4 times. That grows with the length alone. Lists read once with one wait took 1.7 to 2 times as long, and no longer do ("Lists that are read with a wait", above).
 
 ### Which refusal is told
 

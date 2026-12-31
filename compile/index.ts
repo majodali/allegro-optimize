@@ -182,7 +182,7 @@ interface World {
   deep?: boolean;
   /** For tests: after each so many effects the run is given up, in one of the ways it may be, and starts again (`startStumbling`). */
   stumbles?: { readonly each: number; n: number };
-  /** Only for the tests: no probe finds room on the host's stack. */
+  /** Only for the tests: no probe finds room on the host's stack, but for one that is code for deep recursion. */
   crowded?: boolean;
   /** How often a call ran again as code for deep recursion. */
   deepened?: number;
@@ -216,7 +216,8 @@ interface World {
   /** The effects performed or met again in this run, and what they rest on. */
   readonly said: { n: number; readonly rests: Set<Rest> };
   /** The places this run may have stopped at so far, and the one it is to stop at ("stop" in ir.ts). */
-  readonly stop: { n: number; at: number };
+  /** `into`: the first of them in the function it is in, where a probe can tell what that one needs (`probed` in ir.ts); 0 where not. */
+  readonly stop: { n: number; at: number; into: number };
   /** What stands around what is being evaluated (`around` in infer.ts), each counted. `from`: the last place the run may have stopped at before what is being evaluated was put off; 0 where it was not. */
   readonly hold: Hold;
   readonly handed: Record<Kin, WeakMap<Fn, Partial<Record<Mode, CodeValue>>>>;
@@ -232,7 +233,7 @@ const forKinds = <T>(make: () => T): Record<Kin, T> => ({ plain: make(), fields:
 const worlds = new WeakMap<Kernel, World>();
 const worldOf = (k: Kernel): World => {
   let w = worlds.get(k);
-  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), walked: 0, working: new Map(), holding: [], early: [], tried: new WeakMap(), own: 0, lasting: { n: 0 }, shapes: new WeakMap(), probes: new WeakMap(), probed: new WeakMap(), hush: { n: 0, told: false }, said: { n: 0, rests: new Set() }, stop: { n: 0, at: Infinity }, hold: { uses: 0, forks: 0, from: 0 }, kept: forKinds(() => ({ numbers: new WeakMap(), bigint: new WeakMap() })), handed: forKinds(() => new WeakMap()) }));
+  if (w === undefined) worlds.set(k, (w = { k, symbols: new Symbols(), claims: new Symbols(), tally: new Map(), off: false, fuel: new Fuel(), runtimes: {}, instances: new WeakMap(), walked: 0, working: new Map(), holding: [], early: [], tried: new WeakMap(), own: 0, lasting: { n: 0 }, shapes: new WeakMap(), probes: new WeakMap(), probed: new WeakMap(), hush: { n: 0, told: false }, said: { n: 0, rests: new Set() }, stop: { n: 0, at: Infinity, into: 0 }, hold: { uses: 0, forks: 0, from: 0 }, kept: forKinds(() => ({ numbers: new WeakMap(), bigint: new WeakMap() })), handed: forKinds(() => new WeakMap()) }));
   return w;
 };
 const isPrimitive = (v: unknown): v is Prim | KernelPrim => v instanceof Prim || v instanceof KernelPrim;
@@ -611,9 +612,9 @@ function probeOf(w: World, fn: Fn, i: number, mode: Mode): Made | null {
   try {
     const funcs = lower(w.k, fn, false, true, w.lent !== undefined, false, true, [i], false, w.lent?.writtenOf);
     let id = 1e6;
-    const beside = (value: Node): Name => {
-      const b = new Name(id++, "beside", funcs[0]);
-      const kind = givesOf(value, funcs[0]);
+    const beside = (value: Node, f: Func): Name => {
+      const b = new Name(id++, "beside", f);
+      const kind = givesOf(value, f);
       [b.value, b.kind, b.performs] = [value, kind === undefined || kind === "word" ? "any" : kind, true];
       return b;
     };
@@ -627,6 +628,13 @@ function probeOf(w: World, fn: Fn, i: number, mode: Mode): Made | null {
  * True where a call that came to a wait needs that alone: the machine, evaluating the call, would do nothing else until it is there. What else it would work out is worked out here. Where that needs a value the
  * machine has put off, which neither waits nor performs, it gives that one: the machine would work it out meanwhile, and may as well do so first.
  */
+/** The same probe as code for deep recursion, once it did not fit on the host's stack: a loop makes a chain as long as it goes round. */
+const deepProbes = new WeakMap<Made, Made>();
+function deepProbe(p: Made): Made {
+  let d = deepProbes.get(p);
+  if (d === undefined) deepProbes.set(p, (d = make(p.world, p.funcs, p.mode, 0, true)));
+  return d;
+}
 function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, inside = false): boolean | Lazy {
   if (!e.clean || made.fields) return false;
   const { world: w } = made;
@@ -634,10 +642,11 @@ function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, insi
     const it = a instanceof Lazy ? unsettled(a) : undefined;
     return it !== undefined && (it === e.value || (it instanceof PutOff && blocked.get(it)?.needs === e.value));
   });
-  const probe = i < 0 ? null : probeOf(w, fn, i, made.mode);
-  if (probe === null) return false;
-  const { hush } = w;
-  const [was, hold] = [hush.n, { ...w.hold }];
+  const flat = i < 0 ? null : probeOf(w, fn, i, made.mode);
+  if (flat === null) return false;
+  const probe = deepProbes.get(flat) ?? flat;
+  const { hush, stop } = w;
+  const [was, hold, into] = [hush.n, { ...w.hold }, stop.into];
   hush.n++;
   let at: NotWorkedOut | undefined;
   // What it waits for, where it is needed itself. Something beside it may wait for the same: the machine then goes on with each in an order of its own, and may meet another refusal first.
@@ -645,20 +654,23 @@ function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, insi
     throw (at = new NotWorkedOut(e.value, probe));
   });
   try {
-    if (w.crowded) throw new RangeError("crowded");
+    if (w.crowded && !probe.deep) throw new RangeError("crowded");
     probe.value.code(...args.map((a, j) => (j === i ? it : waiting(a, probe, probe.reads))));
     return false;
   } catch (x) {
     if (x instanceof NotWorkedOut) return x.value === e.value ? x === at && x.clean : x.clean && !waitsOrPerforms(x.value) && x.value;
     // There is little left of the host's stack here. The probe of each value above would find the same, after as long a way down: the run is to begin again as code for deep recursion.
     if (inside && !made.deep && x instanceof RangeError) throw x;
+    if (x instanceof RangeError && probe === flat) deepProbe(flat);
     // Whatever else stands in its way, the machine comes to it.
-    if (x === SPENT || stopped(x)) return false;
-    throw x;
+    else if (x === SPENT || stopped(x)) return false;
+    else throw x;
   } finally {
     hush.n = was;
+    stop.into = into;
     Object.assign(w.hold, hold);
   }
+  return needsOnly(fn, args, e, made, inside);
 }
 /** What a function surely comes to, worked out once. */
 const meets = new WeakMap<Func, ReturnType<typeof surelyMeets>>();
@@ -681,7 +693,8 @@ function stopsAt(it: PutOff, by: Made, made: Made): unknown {
   if (all.late) return LATE;
   const { given } = it.call as NonNullable<PutOff["call"]>;
   for (const i of all.params) {
-    const on = i < given.length ? unsettled(given[i]) : undefined;
+    // A name of what is worked out waits for nothing, whatever that holds.
+    const on = i < given.length && settled(given[i]) === undefined ? unsettled(given[i]) : undefined;
     if (on === undefined || (on instanceof PutOff && on.call !== undefined && !isBlocked(on) && !onlyWaits(on, made))) continue;
     if (waitsOrPerforms(on)) return new NotWorkedOut(blocked.get(on as PutOff)?.needs ?? on, made, true);
   }
@@ -1225,7 +1238,7 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
       w.hush.told = false;
       w.said.rests.clear();
       w.lent?.again();
-      [w.stop.n, w.stop.at] = [0, at];
+      [w.stop.n, w.stop.at, w.stop.into] = [0, at, 0];
       w.hold.uses = w.hold.forks = w.hold.from = 0;
       w.fuel.start(steps);
       w.walked = 0;
@@ -1273,7 +1286,13 @@ function answered<T>(w: World, versions: Versions, how: How, args: readonly V[],
       else if (e instanceof NotWorkedOut && !e.alone && fn !== undefined && (w.stop.n < 2 || turn < MOST_TURNS) && waitsOrPerforms(e.value) && (beside = needsOnly(fn, args, e, made)) !== false) return beside === true ? { needs: e.value, alone: { passed: false } } : { needs: beside };
       // Not again and again from the start, where it may stop further on.
       else if (e instanceof NotWorkedOut && e.alone && waiting.length > 0 && waitsOrPerforms(e.value) && (w.stop.n < 2 || turn < MOST_TURNS)) return { needs: e.value, alone: { passed: e.passed } };
-      else if (w.stop.n > 0 && at === Infinity && comesToNothing(e)) at = w.hold.from > 0 ? w.hold.from : w.stop.n;
+      else if (w.stop.n > 0 && at === Infinity && comesToNothing(e)) {
+        at = w.hold.from > 0 ? w.hold.from : w.stop.n;
+        // It waits for more than one thing, in a function that is given all of that as one value: stopping where that begins, it is asked for that alone, and then goes through it once.
+        // Further on the machine would be left with what each turn made of it. It is then asked for by itself, and `into` is never set by the function that was asked for: so each does this once.
+        const { into } = w.stop;
+        if (e instanceof NotWorkedOut && into > 0 && into < at) at = into;
+      }
       else if (e === LATE) return { why: "it needs from the start what only the machine can evaluate" };
       else if (e === REFUSE) return { why: "it refuses, or was given what compiled code does not take" };
       else if (e === WEAKER) return { why: MAY_REST };
@@ -1349,7 +1368,7 @@ export const startDeep = (k: Kernel): void => {
 export const startStumbling = (k: Kernel, each: number): void => {
   worldOf(k).stumbles = { each, n: 0 };
 };
-/** From now on every probe finds the host's stack full. The tests use it. */
+/** From now on every probe that uses the host's stack finds it full. The tests use it. */
 export const startCrowded = (k: Kernel): void => {
   worldOf(k).crowded = true;
 };

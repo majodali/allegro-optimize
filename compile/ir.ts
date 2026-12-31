@@ -132,6 +132,8 @@ export class Func {
   readonly performing = new Set<number>();
   /** True where all calls of it stand where their value is that of the function compiled for the machine. */
   outermost = false;
+  /** True where a parameter may perform or wait, all calls of it are outermost, and a probe can tell whether it is all that is needed (`probeable` in infer.ts). */
+  probed = false;
   /** What an answer worked out by this function may rest on, but for what it is given. */
   readonly rests = new Set<object>();
   constructor(readonly id: number, readonly name: string, readonly arity: number, /** True for a constant. */ readonly constant: boolean) {

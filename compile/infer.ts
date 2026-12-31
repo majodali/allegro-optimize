@@ -135,10 +135,31 @@ export function aroundFirst(n: Node, f: Func): "fork" | "use" | undefined {
 /**
  * Makes of a function one that tells whether it needs a parameter that waits and nothing else: what the machine would work out while that waits comes before it, so that a
  * run which still ends at the parameter found nothing else in the way. False where that cannot be made. The function is changed, and is for nothing else then.
- * Only primitives and choices may stand between the parameter and the function's value.
+ * Only primitives, choices and calls may stand between the parameter and the function's value. A call may be given it once: the function called is changed in the same way, for that
+ * parameter, and so a loop is, or one that calls itself. Not where one of them waits or performs itself: that would be found at the end of a long run, for nothing.
  */
-export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): boolean {
-  if (f.captures.length > 0) return false;
+export function asProbe(f: Func, i: number, binding: (value: Node, f: Func) => Binding): boolean {
+  return f.captures.length === 0 && probing(f, i, binding);
+}
+/** True where `asProbe` could make one of it, for a parameter that may wait: which of them does is known when it is asked for. Nothing is changed. */
+const probeable = (f: Func): boolean => [...f.performing].some((i) => probing(f, i));
+function probing(f: Func, i: number, binding?: (value: Node, f: Func) => Binding): boolean {
+  const probed = new Map<Func, number>([[f, i]]);
+  for (const [g, j] of probed) if (!probeWith(g, j, probed, binding && ((value) => binding(value, g)))) return false;
+  if (probed.size === 1 && !calls(f, f)) return true;
+  for (const g of probed.keys()) {
+    let own = false;
+    each(g, (n) => { own ||= n.op === "perform" || n.op === "late"; });
+    if (own) return false;
+  }
+  return true;
+}
+const calls = (f: Func, g: Func): boolean => {
+  let found = false;
+  each(f, (n) => { found ||= n.op === "call" && n.callee === g; });
+  return found;
+};
+function probeWith(f: Func, i: number, probed: Map<Func, number>, binding: ((value: Node) => Binding) | undefined): boolean {
   const reading = new Map<Binding, boolean>();
   /** True where an expression reads it. */
   const reads = (n: Node): boolean => {
@@ -160,7 +181,7 @@ export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): 
       done.add(n.binding);
       const value = first(n.binding.value);
       if (value === undefined) return undefined;
-      n.binding.value = value;
+      if (binding !== undefined) n.binding.value = value;
       return n;
     }
     if (n.op === "let") {
@@ -168,6 +189,13 @@ export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): 
       return body && { op: "let", body };
     }
     if (n.op === "stop") return first(n.args[0]);
+    if (n.op === "call") {
+      const at = n.args.findIndex(reads);
+      if (n.args.some((a, j) => j > at && reads(a)) || (probed.get(n.callee) ?? at) !== at) return undefined;
+      probed.set(n.callee, at);
+      const own = first(n.args[at]);
+      return own && { ...n, args: n.args.map((a, j) => (j === at ? own : a)) };
+    }
     // Structures are compared in full, their entries each for itself.
     if (n.op !== "if" && n.op !== "prim" && !(n.op === "same" && around(n, n.args.length - 1, f) !== "fork")) return undefined;
     const at = n.args.findIndex(reads);
@@ -179,7 +207,7 @@ export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): 
       const own = first(a);
       if (own === undefined) return undefined;
       if (n.op === "if" || j <= at || again || harmless(a, f)) args.push(own);
-      else {
+      else if (binding !== undefined) {
         before.push(binding(own));
         args.push({ op: "bound", binding: before[before.length - 1] });
       }
@@ -189,7 +217,7 @@ export function asProbe(f: Func, i: number, binding: (value: Node) => Binding): 
   };
   const body = first(f.body);
   if (body === undefined) return false;
-  f.body = body;
+  if (binding !== undefined) f.body = body;
   return true;
 }
 /** What may perform, from "nothing" up, until nothing changes. */
@@ -461,6 +489,7 @@ export function infer(funcs: readonly Func[]): void {
       }
     });
   }
+  if (funcs[0].loud) for (const f of funcs) f.probed = f.outermost && probeable(f);
 }
 
 /**

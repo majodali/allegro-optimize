@@ -614,7 +614,7 @@ test("a call that needs very many arguments worked out goes to the machine", asy
 
 test("an argument that performs an effect is worked out once, by the machine", async () => {
   const s = await same(program("say(t) =>\n  output.write(t)\n  t\ninner(b) => b ++ b\nouter(a) => inner(a ++ \"!\")\noutput.write(outer(say(\"one\")))"));
-  assert.deepEqual([s.lines, s.needed], [["one", "one!one!"], 1]);
+  assert.deepEqual([s.lines, s.needed], [["one", "one!one!"], 2]);
 });
 
 test("a cell filled later is waited for, and read once it is filled", () => {

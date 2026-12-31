@@ -593,6 +593,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
     `// ${f.name.replace(/[^\w. ()-]/g, "?")}`,
     `function${shared.deep?.has(f) ? "*" : ""} f${f.id}(${names.map((i) => (own ? `a${i}` : `p${i}`)).join(", ")}) {`,
     // A step for each call and each turn. A constant is no call.
+    ...(f.loud && f.outermost && f.id !== 0 ? [`  STOP.into = ${f.probed ? "STOP.n + 1" : "0"};`] : []),
     `  ${loops ? "L: for (;;) " : ""}{${f.constant ? "" : " if (--FUEL.n < 0) FUEL.more();"}`,
     ...(own && names.length > 0 ? [`    let ${names.map((i) => `p${i} = a${i}`).join(", ")};`] : []),
     ...(places > 0 ? [`    let ${Array.from({ length: places }, (_, i) => `w${i}`).join(", ")};`] : []),
