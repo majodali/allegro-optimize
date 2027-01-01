@@ -11,7 +11,7 @@ import type { Kernel } from "../next/kernel/interface.js";
 import { machineWith } from "../next/kernel/machine.js";
 import { Needed, OpenedCall, Remaining, TakenOver, type Entering, type Lent } from "../next/kernel/machine-enter.js";
 import { CellV, Expr, Fn, KernelPrim, Lazy, NameRef, Param, Prim, Struct, Sym, type ScopeV, type V } from "../next/kernel/values.js";
-import { ALONE, entry, INSTANCES, lend, TOO_DEEP } from "./index.js";
+import { ALONE, entry, holdsMade, INSTANCES, lend, TOO_DEEP } from "./index.js";
 import { mayPerform } from "./reach.js";
 
 /** How often one call may stop for an argument that is not worked out. Each time it starts again. */
@@ -264,7 +264,8 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     if (after === 0 || it.shared) return true;
     const credit = first + earned * entered.asked - spent;
     if (credit < it.from) return false;
-    const size = sizeOf(fn, credit);
+    // What one that was made holds is handed over to it, and not compiled with it.
+    const size = sizeOf(holdsMade(fn, lent) ? lent.writtenOf(fn) : fn, credit);
     if (size > credit) {
       it.from = 2 * credit;
       return false;
@@ -275,7 +276,7 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
   const compiled = (it: Known, fn: Fn): ReturnType<typeof entry> & {} => {
     const from = performance.now();
     const performs = mayPerform(fn);
-    const asOne = it.compiled < ALONE ? undefined : entry(k, fn, all, false, performs);
+    const asOne = it.compiled < ALONE && !holdsMade(fn, lent) ? undefined : entry(k, fn, all, false, performs);
     const call = asOne ?? (entry(k, fn, all, true, performs) as Exclude<typeof asOne, undefined>);
     code.set(fn, call);
     entered.ms += performance.now() - from;
@@ -344,8 +345,12 @@ export const enteringAfter = (after: number, first = CREDIT, earned = EARNED): E
     }
     // One that is to start again is held to it too: in a deep recursion all calls are open before the first fails.
     if (it.waits > 0) {
-      it.waits--;
-      return undefined;
+      // The first call of a chain of functions goes through all of it: there is no use in waiting for more.
+      if (it.compiled === 0 && !it.shared && it.pause === 0 && it.left === 0 && it.waits !== Infinity && holdsMade(fn, lent)) it.waits = 0;
+      else {
+        it.waits--;
+        return undefined;
+      }
     }
     const failed = (most = Infinity): void => {
       it.pause = Math.max(1, Math.min(it.pause * 2, most));

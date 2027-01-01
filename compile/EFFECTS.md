@@ -429,7 +429,7 @@ Compiled code's share of the machine's time, plain JavaScript, best of 6 rounds 
 
 For 6,000 entries it is 0.23 to 0.49, and was 0.46 to 2.06. For 300 it is mostly 0.3 to 1.0, where compiling takes most of the time. The parser and the typed program take as long as before.
 
-**Still slower than on the machine**, all at 300 entries: functions put together by another (1.3 to 2.4 times), folds with few turns (up to 3.3, some 20 to 40 ms in all), small trees that are looked up (up to 2.2), and a list handed to a function that is a value (up to 4.3 for one built from its end).
+**Still slower than on the machine**, all at 300 entries (functions put together by another were too, and are treated under "Chains of functions" below): folds with few turns (up to 3.3, some 20 to 40 ms in all), small trees that are looked up (up to 2.2), and a list handed to a function that is a value (up to 4.3 for one built from its end).
 
 What was tried and dropped: `mayPerform` (`reach.ts`) going through only the entry that is read, and not the whole structure. It brought nothing beside the fourth change, and its first form did not end on two random programs of the suite. One of them, cut down, is now a test of its own.
 
@@ -493,7 +493,39 @@ Over all 324 shapes and places that both answered, with 600 links, 37 took more 
 
 What is left is what it takes to hand each function over for one call. The other shapes, the parser and the typed program take as long as before.
 
-**So these still take longer than on the machine**: functions put together by another, 1.1 to 1.4 times. That grows with the length alone. Lists read once with one wait took 1.7 to 2 times as long, and no longer do ("Lists that are read with a wait", above).
+These still took longer than on the machine then, and mostly no longer do ("Chains of functions", below).
+
+### Chains of functions
+
+2027-01-01. A chain of functions made by functions, as `comp(f, g) => (x) => f(g(x))` makes, was built by compiled code, handed back, and then called link by link by the machine: 2,405 questions for 1,200 links. Now it takes 5, and 5 beside a wait, at any length. Six causes:
+
+- **A small function was left to the machine, and a chain priced as if each link were compiled.** One that was made and holds another that was made (`holdsMade`) is now entered at its first call, and costs what it is as written: what it holds is handed over to it.
+- **A function that went back to the machine came in again as the machine's own**, which then had to be taken apart. What compiled code made, it now makes again itself (`closed` in `lower.ts`, for functions too; `takenNew`). That takes a third of the time of a chain away. The machine still makes such a function itself where it needs it (`askedFor`).
+- **Compiled code could not say that only the wait is missing** where it calls a function that is a value: which one it is shows at the run alone. It is now asked for its own probe there (`probedCode`), where just one thing it is given waits.
+- **It went through the chain up to four times to find that**: as it was, handing the wait on, for deep recursion, and as `wary` code. A function that performs nothing is now checked right after the first run.
+- **Code for deep recursion was given functions of the ordinary kind**, and so ran out of the host's stack too. What counts is which code is run, and not which one asks (`goesDeep`).
+- **Each link wrapped what it was handed once more** (`hushed`), and 4,000 wrappings did not fit on the host's stack. Once is enough.
+
+Compiled code's share of the machine's time, plain JavaScript, middle of 6 rounds, the lower of two processes, before and after in turns:
+
+| | 60 links, before | now | 300, before | now | 1,200, before | now |
+|---|---|---|---|---|---|---|
+| made around the last, called once | 1.49 | 1.20 | 0.78 | 0.65 | 0.86 | 0.60 |
+| the same, given what waits | 3.12 | 1.31 | 0.76 | 0.98 | 0.86 | 1.18 |
+| put together by another, called once | 1.86 | 1.31 | 0.97 | 1.03 | 1.13 | 0.83 |
+| the same, called twice | 1.85 | 1.35 | 1.78 | 1.07 | 1.20 | 0.83 |
+| the same, given what waits | 4.42 | 1.80 | 1.29 | 1.41 | 1.13 | 0.73 |
+| the same, made and called in a loop that waits | 3.61 | 2.05 | 1.86 | 0.67 | 1.28 | 0.70 |
+| the same, held by a loop that waits | 3.62 | 3.43 | 2.02 | 0.87 | 1.06 | 0.71 |
+| with links that call one more function, called once | 2.27 | 1.45 | 2.38 | 1.01 | 1.28 | 0.79 |
+| the same, given what waits | 3.65 | 1.97 | 1.55 | 1.18 | 1.02 | 0.70 |
+
+Folds with a function that is a value gain too: one that is held by a loop that waits took 331 questions, and takes 17. The parser and the typed program take as long as before, and so do some 340 other shapes.
+
+**Still longer than on the machine**: 60 links or fewer, 1.2 to 2.3 times and once 3.4, which is some 2 to 10 ms in all for compiling. Some chains beside a wait take up to 1.4 times as long, as they are gone through twice, once to find the wait and once for the answer. One of these got slower: functions made around the last, given what waits.
+
+Of 23 faults planted, a control beside them, 15 were caught, one of them only by a test written for it: a function that is a value and is given the same wait twice refuses for the machine's reason. The other 8 cost time at most, as far as could be seen: two are known to, and six were run on about 580 random programs each, and changed no line, error or wait. About 700 random programs with chains, on seven variants, and about 4,900 others did what they do on the machine, a few claim counts apart in ones that are refuted; those
+made to refuse in many places differ as often as before, about 1 in 100.
 
 ### Which refusal is told
 

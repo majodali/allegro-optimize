@@ -1011,10 +1011,10 @@ export function lower(k: Kernel, root: Fn, fields = false, handed = false, count
       return took === undefined ? s : new ScopeV(s, new Map([...(s.params ?? []), [took, values[taken as number] as V]]));
     };
     const closed: Left["closed"] = (tie) => {
-      if (!(v instanceof Expr) || took !== undefined || around.size > 1) return undefined;
+      if (!(v instanceof Expr || v instanceof Fn) || took !== undefined || around.size > 1) return undefined;
       // A wait is the machine's: with nothing to work out for it, nothing is spared by asking.
-      const head = headOf(v, env);
-      if (head instanceof Prim && head.declaration.purity === "effectful" && head.declaration.atOnce !== true && v.args.every((a) => little(a, env))) return undefined;
+      const head = v instanceof Expr ? headOf(v, env) : undefined;
+      if (v instanceof Expr && head instanceof Prim && head.declaration.purity === "effectful" && head.declaration.atOnce !== true && v.args.every((a) => little(a, env))) return undefined;
       const keys: (Param | Sym)[] = [];
       for (const own of [...params.values(), ...names.values()]) for (const [x, i] of own) {
         if (i === undefined || keys[i] !== undefined) return undefined;

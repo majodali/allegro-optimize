@@ -71,11 +71,11 @@ const chained = (v: PutOff): boolean => {
   return at !== undefined;
 };
 /**
- * What is asked for in the place of evaluating a value, as a call is. Not where it only applies primitives, to what waits for no call and is no long chain: the
+ * What is asked for in the place of evaluating a value, as a call is. Not where it is a function, or only applies primitives, to what waits for no call and is no long chain: the
  * machine does that sooner than it asks.
  */
 export const askedFor = (v: Lazy): PutOff["call"] =>
-  v instanceof PutOff && v.call !== undefined && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written)) || chained(v)) ? v.call : undefined;
+  v instanceof PutOff && v.call !== undefined && !(v.written instanceof Fn) && (!plain(v.written) || v.call.given.some((x) => x instanceof PutOff && !x.done && !plain(x.written)) || chained(v)) ? v.call : undefined;
 /** An effect performed for an `Enter`, in the order of all of them. Without an answer or a refusal it was begun, and did not come back. */
 export interface Performed {
   readonly by: Prim;

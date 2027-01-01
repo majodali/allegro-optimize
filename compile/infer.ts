@@ -136,7 +136,7 @@ export function aroundFirst(n: Node, f: Func): "fork" | "use" | undefined {
  * Makes of a function one that tells whether it needs a parameter that waits and nothing else: what the machine would work out while that waits comes before it, so that a
  * run which still ends at the parameter found nothing else in the way. False where that cannot be made. The function is changed, and is for nothing else then.
  * Only primitives, choices and calls may stand between the parameter and the function's value. A call may be given it once: the function called is changed in the same way, for that
- * parameter, and so a loop is, or one that calls itself. Not where one of them waits or performs itself: that would be found at the end of a long run, for nothing.
+ * parameter, and so a loop is, or one that calls itself. So may a function that is a value be, which is asked for its probe at the run. Not where one of them waits or performs itself: that would be found at the end of a long run, for nothing.
  */
 export function asProbe(f: Func, i: number, binding: (value: Node, f: Func) => Binding): boolean {
   return f.captures.length === 0 && probing(f, i, binding);
@@ -146,7 +146,7 @@ const probeable = (f: Func): boolean => [...f.performing].some((i) => probing(f,
 function probing(f: Func, i: number, binding?: (value: Node, f: Func) => Binding): boolean {
   const probed = new Map<Func, number>([[f, i]]);
   for (const [g, j] of probed) if (!probeWith(g, j, probed, binding && ((value) => binding(value, g)))) return false;
-  if (probed.size === 1 && !calls(f, f)) return true;
+  if (probed.size === 1 && !calls(f)) return true;
   for (const g of probed.keys()) {
     let own = false;
     each(g, (n) => { own ||= n.op === "perform" || n.op === "late"; });
@@ -154,9 +154,10 @@ function probing(f: Func, i: number, binding?: (value: Node, f: Func) => Binding
   }
   return true;
 }
-const calls = (f: Func, g: Func): boolean => {
+/** True where it may come back to itself: it calls itself, or a function that is a value. */
+const calls = (f: Func): boolean => {
   let found = false;
-  each(f, (n) => { found ||= n.op === "call" && n.callee === g; });
+  each(f, (n) => { found ||= n.op === "apply" || (n.op === "call" && n.callee === f); });
   return found;
 };
 function probeWith(f: Func, i: number, probed: Map<Func, number>, binding: ((value: Node) => Binding) | undefined): boolean {
@@ -195,6 +196,13 @@ function probeWith(f: Func, i: number, probed: Map<Func, number>, binding: ((val
       probed.set(n.callee, at);
       const own = first(n.args[at]);
       return own && { ...n, args: n.args.map((a, j) => (j === at ? own : a)) };
+    }
+    // Which function it is shows at a run. It is then asked for a probe of its own.
+    if (n.op === "apply") {
+      const at = n.args.findIndex(reads);
+      if (at === 0 || n.args.some((a, j) => j > at && reads(a))) return undefined;
+      const own = first(n.args[at]);
+      return own && { ...n, probe: at - 1, args: n.args.map((a, j) => (j === at ? own : a)) };
     }
     // Structures are compared in full, their entries each for itself.
     if (n.op !== "if" && n.op !== "prim" && !(n.op === "same" && around(n, n.args.length - 1, f) !== "fork")) return undefined;

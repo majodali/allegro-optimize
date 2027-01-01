@@ -51,7 +51,7 @@ export type Node =
   /** After the arguments come a value for each of `callee.captures`. */
   | { readonly op: "call"; readonly callee: Func; readonly args: readonly Node[] }
   /** A call of a function worked out at a run: the first is the function. */
-  | { readonly op: "apply"; readonly args: readonly Node[] }
+  | { readonly op: "apply"; readonly args: readonly Node[]; /** In a probe (`asProbe` in infer.ts): which of what it is given waits. The function's own probe is called in its place. */ readonly probe?: number }
   /** A call of the first with a list worked out at a run, the second: its entries with no key are the arguments. */
   | { readonly op: "spread"; readonly args: readonly [Node, Node] }
   | { readonly op: "let"; readonly body: Node }

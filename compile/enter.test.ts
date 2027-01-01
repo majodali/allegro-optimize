@@ -489,10 +489,10 @@ test("what compiling costs is counted in full, and a function that does not pay 
     assert.equal(end.kind, "completed", text);
     return { ...enteredBy(k!)!, lines };
   };
-  // Each holds the last. Compiling the one that is called goes through all of them, for one call: that is not to be had for the price of its own body.
+  // Each holds the last. What all of them are made of is compiled once, and the first call goes through the whole chain.
   const chain = "mk(n, f) => if n == 0 then f else mk(n - 1, (x) => f((x + n) % 1009))\n";
   const once = await kernel(`${chain}f = mk(1200, (x) => x)\nsay(f(1))`);
-  assert.deepEqual([once.compiled, once.answered, once.lines], [1, 1, ["175"]]);
+  assert.deepEqual([once.compiled, once.answered, once.lines], [2, 2, ["175"]]);
   // Calls earn it.
   const often = await kernel(`${chain}f = mk(400, (x) => x)\n${Array.from({ length: 20 }, (_, i) => `say(f(${i}))`).join("\n")}`);
   assert.ok(often.answered >= 10, JSON.stringify(often));
@@ -503,8 +503,8 @@ test("what compiling costs is counted in full, and a function that does not pay 
   assert.equal((await kernel(`${next}\nsay(q(1))`)).compiled, 1);
   const [both, free] = [await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`), await kernel(`${next}\n${handed}say(ap(o, 1))\nsay(q(1))`, 0)];
   assert.deepEqual([both.compiled, free.compiled > 1, both.lines], [1, true, free.lines]);
-  // Each call does next to nothing, and costs more to ask for than the machine takes. Without that, 1,193 are answered, and 233 with it.
-  const small = `inc(x) => x + 1\ncomp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => inc(x * 3 + n) % 1009, f))\nf = mk(1200, (x) => x)\nsay(f(1))`;
+  // Each call does next to nothing, and costs more to ask for than the machine takes: each is of a name of its own, which the machine holds.
+  const small = `inc(x) => x + 1\nb(x, n) => inc(x * 3 + n) % 1009\nv0 = 1\n${Array.from({ length: 1200 }, (_, i) => `v${i + 1} = b(v${i}, ${i})`).join("\n")}\nsay(v1200)`;
   const [paid, free2] = [await kernel(small), await kernel(small, 0)];
   assert.ok(paid.left["it does not pay"] >= 1 && paid.answered < 400, JSON.stringify(paid));
   assert.deepEqual([free2.left["it does not pay"], paid.lines], [undefined, free2.lines]);

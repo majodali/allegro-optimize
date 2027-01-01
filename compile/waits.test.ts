@@ -473,11 +473,12 @@ test("where a probe finds the host's stack full, the run begins again as code fo
   }
 });
 
-test("a loop that waits, and goes far into what waits only at its end, stops before that and not after going through it again", async () => {
-  // It went through four chains three times, for nothing: as it was, as code for deep recursion, and as code that takes nothing for pure.
+test("a loop that waits, and goes far into what waits only at its end, goes through that once to find the wait and once for the answer", async () => {
+  // It went through each of four chains three times, for nothing: as it was, as code for deep recursion, and as code that takes nothing for pure. Each run that does not fit on the host's stack is run again once.
   const text = `${HEAD}comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))\ngo(i, a) => if i == 0 then a else\n    s = mk(3000, (x) => x)\n    t = timer.wait(i)\n    go(i - 1, s((a + t) % 1009))\nsay(go(4, 0))`;
   const [alone, calling] = [await ran(text, "machine"), await ran(text, "usual")];
-  assert.deepEqual([calling.did, calling.deepened], [alone.did, 0]);
+  assert.deepEqual(calling.did, alone.did);
+  assert.ok(calling.deepened <= 8 && calling.entered!.asked < 30, JSON.stringify([calling.deepened, calling.entered]));
 });
 
 test("where several refuse once what they all wait for is there, the machine's reason is given", async () => {
@@ -563,6 +564,45 @@ test("a list read with one wait, or with a sum of two, is gone through a few tim
   const [alone, calling] = [await ran(long, "machine"), await ran(long, "compiled")];
   assert.deepEqual(calling.did, alone.did);
   assert.ok(calling.entered!.asked <= 6, `${calling.entered!.asked} questions`);
+});
+
+test("functions put together by another are gone through in full, used once or beside a wait, and not handed to the machine link by link", async () => {
+  const chains = {
+    "made around the last": ["mk(n, f) => if n == 0 then f else mk(n - 1, (x) => f((x + n) % 1009))", "mk(N, (x) => x)", "rd(f, z) => f(z)"],
+    "put together by another": ["comp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => (x * 3 + n) % 1009, f))", "mk(N, (x) => x)", "rd(f, z) => f(z)"],
+    "that call one more": ["inc(x) => x + 1\ncomp(f, g) => (x) => f(g(x))\nmk(n, f) => if n == 0 then f else mk(n - 1, comp((x) => inc(x * 3 + n) % 1009, f))", "mk(N, (x) => x)", "rd(f, z) => f(z)"],
+    "in structures": ["comp(o, g) => {f: (x) => o.f(g(x))}\nmk(n, o) => if n == 0 then o else mk(n - 1, comp(o, (x) => (x * 3 + n) % 1009))", "mk(N, {f: (x) => x})", "rd(o, z) => o.f(z)"],
+  };
+  for (const [what, [make, made, read]] of Object.entries(chains)) for (const [where, body, asks] of [
+    ["used once", `say(rd(${made}, 1))`, 5],
+    ["used twice", `f = ${made}\nsay(rd(f, 1))\nsay(rd(f, 2))`, 9],
+    ["one wait", `f = ${made}\nsay(rd(f, timer.wait(3)))`, 5],
+    ["a sum of two, turn after turn", `go(i, a) => if i == 0 then a else\n    f = ${made}\n    t = timer.wait(i)\n    go(i - 1, rd(f, (a + t) % 1009))\nsay(go(4, 0))`, 19],
+  ] as const) {
+    const text = (n: number): string => `${HEAD}${make}\n${read}\n${body}`.replace(/\bN\b/g, String(n));
+    await same(text(12), 400);
+    for (const variant of ["compiled", "usual"] as const) for (const n of [60, 1500]) {
+      const [alone, calling] = [await ran(text(n), "machine"), await ran(text(n), variant)];
+      assert.deepEqual(calling.did, alone.did, `${what}, ${where}`);
+      assert.ok(calling.entered!.asked <= asks, `${what}, ${where}, ${variant}: ${calling.entered!.asked} questions for ${n}`);
+      assert.ok(calling.steps < alone.steps / 2, `${what}, ${where}, ${variant}: ${calling.steps} steps for ${n}, and ${alone.steps} on the machine alone`);
+    }
+  }
+});
+
+test("a function that is a value, and is given a wait more than once or is waited for itself, refuses for the machine's reason", async () => {
+  const fs = ["(a, b) => 100 / (a - 3) + bits.length(bits.slice(\"a\", b, 20))", "(a, b) => bits.length(bits.slice(\"a\", b, 20)) + 100 / (a - 3)", "(a, b) => w(20, a) + 100 / (b - 3)", "(a, b) => if b == 3 then 100 / (a - 3) else a", "(a, b) => then(say(a), 100 / (b - 3))", "(a, b) => claim(a + b < 3)"];
+  for (const f of fs) for (const call of ["say(via(F, timer.wait(3)))", "via(F, timer.wait(3))", "say(via(if timer.wait(3) == 3 then F else (a, b) => a, 3))", "x = timer.wait(3)\nsay(via(F, x) + via((a, b) => 7 / (a - b), x))", "x = timer.wait(3)\nsay(one(via, F, x))"]) {
+    const text = `${HEAD}via(f, x) => f(x, x + 0)\none(v, f, x) => v((a, b) => f(a, b), x)\n${call.replace("F", f)}`;
+    const alone = await ran(text, "machine");
+    for (const variant of ["compiled", "deep", "late", "usual", "crowded"] as const) assert.deepEqual((await ran(text, variant)).did, alone.did, `${variant}: ${call} ${f}`);
+  }
+});
+
+test("what stands in a chain of functions comes when it does on the machine", async () => {
+  const head = "told(x) =>\n  say(x)\n  x\nok(x) =>\n  claim(x > 0 - 9)\n  x\nno(x) =>\n  claim(x != 3)\n  x\ncomp(f, g) => (x) => f(g(x))\n";
+  for (const link of ["(x * 3 + n) % 1009", "told(x)", "ok(x)", "no(x)", "x + 100 / (n - 2)", "x + 100 / (x - 4)", "x + timer.wait(n)", "then(told(n), x)", "then(x, n)", "n", "if n == 2 then 5 else x", "if x == 3 then told(x) else x + 1", "x + x", "timer.wait(x)", "x.v"])
+    for (const put of ["comp((x) => LINK, f)", "comp(f, (x) => LINK)", "(x) => f(x) + LINK"]) await agree(`${head}mk(n, f) => if n == 0 then f else mk(n - 1, ${put.replace("LINK", link)})\nf = mk(4, (x) => x)\nsay(5)\nsay(f(timer.wait(3)))\nsay(f(1))\nsay(timer.wait(1))`, 3);
 });
 
 test("what stands beside a value that waits, in a loop or in what it calls, comes when it does on the machine", async () => {

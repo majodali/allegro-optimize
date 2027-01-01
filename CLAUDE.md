@@ -40,11 +40,11 @@ Node 22, after `npm ci`.
   (`compile/MACHINE.md`, "When to compile and enter").
 - So far the user has approved each step, and each commit, before it was made.
 
-## Where it stands (2026-12-30)
+## Where it stands (2027-01-01)
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 260 of 260 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 263 of 263 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -63,6 +63,8 @@ In programs that wait (`timer`, `http`) compiled code does what stands around ea
 fifth to a third of the machine's time, also in functions called there (2026-12-31, same file, "Loops that wait and then call"). Loops that do next to nothing at each turn take about as long as on the machine, or down to half (2026-12-30, same file, "Long chains"): the machine holds only the values of a chain that wait. Where each turn waits they still take up to about 1.2 times as long (same file, "Loops that wait at each turn"): much of what was thought lost was the tests' own clock.
 
 A list that is built and then read with a wait takes a fifth to a half of the machine's time, and took up to 2.7 times as long (2026-12-31, same file, "Lists that are read with a wait").
+
+Chains of functions made by functions (`comp(f, g)`) are entered at their outermost link, also beside a wait: 5 questions at any length, and 2,405 before for 1,200 links. They take 0.6 to 0.8 of the machine's time at that length, and took up to 1.5 times as long (2027-01-01, same file, "Chains of functions").
 
 What performs or waits inside a structure, or is handed to a function that is a value, stays in compiled code too (2026-12-30, same file, "In structures and functions that are values"): such programs that write take about a tenth of the machine's time. A call that meets one is run again as `wary` code,
 which takes no entry and no parameter for pure.
@@ -87,7 +89,7 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
 - After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).
 - What performs and is put in a structure, or handed to a function that is a value, still sends the call back to the machine where the call meets fields.
-- Functions put together by another (`comp(f, g)`) and used once take 1.1 to 1.6 times as long as on the machine, and up to 2.4 where few are put together or beside waits. That grows with their length alone.
+- Chains of 60 functions or fewer that are put together by another (`comp(f, g)`) take 1.2 to 2.3 times as long as on the machine, and once 3.4, some 2 to 10 ms in all; longer ones beside a wait up to 1.4 times (`compile/EFFECTS.md`, "Chains of functions").
 - Folds with few turns, small trees that are looked up, and a list handed to a function that is a value may take 1.2 to 4 times as long beside a wait, some 10 to 80 ms (`compile/EFFECTS.md`, "Lists that are read with a wait").
 - The report of a claim may leave out a wait that was started, or a line that was written, within it and that it does not need (1 in about 4,300 random programs; `compile/EFFECTS.md`, "In structures and functions that are values").
 - Timings: `tsx` makes compiled code look slower, as it wraps each function made. Turn the files into plain JavaScript first, and repeat: a ratio varies by about 0.1.
@@ -95,7 +97,7 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.
 - Where a program is refuted, compiled code may count another claim as the one the refutation reached, or miss one.
-  Seen once in a program that completes, too: a claim reported without a primitive it rests on. Seen in 3 of 1,544 random programs, in one of about 480 that build what they do not work out, and in about 1 in 100 with chains whose elements claim: a claim counted 4 times, and 3 on the machine.
+  Seen in programs that complete, too: a claim reported without a primitive it rests on. One that shows it each time with `createCompiling(0)`, and not by default, for `int.sub` in the last line (also before 2027-01-01): `comp(f, g) => (x) => f(g(x))`, `ap(f, x) => f(x)`, `mk(n) => if n == 0 then (x) => 7 else comp((x) => x + x, mk(n - 1))`, `o = {a: mk(2), b: timer.wait(2)}`, `g(o) => ap(o.a, o.b)`, `say(g(o))`, `say(g({a: o.a, b: 1}))`. Seen in 3 of 1,544 random programs, in one of about 480 that build what they do not work out, and in about 1 in 100 with chains whose elements claim: a claim counted 4 times, and 3 on the machine.
 - Where many parts refuse after a wait, compiled code may give another's reason, or write a line before the refutation that the machine does not write, or leave out one that it does. Only seen in programs that both refute: about 1 in 100 made at random to refuse in many places (2026-12-31), and none of 2,400
   others. In what order such parts go on is not laid down (`compile/EFFECTS.md`, "Which refusal is told").
 - `specialize` may lose a refutation (`survey/refusal.ts`). It is Allegro's B-232, being worked on there.

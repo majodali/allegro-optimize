@@ -291,7 +291,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       case "claim": return `(${arg(n, 0, "bool", held)} ? ${counted(n.site, (t) => `(${t}, ${expr(n.args[1], want, held)})`) ?? expr(n.args[1], want, held)} : R())`;
       case "after": return `(${arg(n, 0, "any", held)}, ${expr(n.args[1], want, held)})`;
       case "call": return to(result(n.callee, `f${n.callee.id}(${n.args.map((a, i) => handed(n.callee, i, a, held)).join(", ")})`), n.callee.result);
-      case "apply": return to(inFull(n, `${deep ? "(yield called" : "code"}(${bare(n.args[0], held)}, ${n.args.length - 1})(${n.args.slice(1).map((a) => quiet(a, held)).join(", ")})${deep ? ")" : ""}`), "any");
+      case "apply": return to(inFull(n, `${deep ? "(yield called" : "code"}(${n.probe === undefined ? bare(n.args[0], held) : `probed(${bare(n.args[0], held)}, ${n.args.length - 1}, ${n.probe})`}, ${n.args.length - 1})(${n.args.slice(1).map((a) => quiet(a, held)).join(", ")})${deep ? ")" : ""}`), "any");
       case "spread": return to(inFull(n, `${deep ? "(yield spreadDeep" : "spread"}(${bare(n.args[0], held)}, ${bare(n.args[1], held)})${deep ? ")" : ""}`), "any");
       case "let": return expr(n.body, want, held);
       case "perform": return to(`perform(${shared.effect(n.by)}, [${n.args.map((a) => expr(a, "any", held)).join(", ")}])`, "any");
@@ -669,6 +669,6 @@ export function emitJs(funcs: readonly Func[], mode: Mode, symbols = new Symbols
     }
   }()].join("");
   const now = nows.get(funcs[0]);
-  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave, lasting, perform, HOLD, STOP } = HOST;\nlet q;\n// Works a constant out.\nfunction kept(f) { lasting.n++; try { return f(); } finally { lasting.n--; } }\n`;
+  const head = `"use strict";\nconst { ${runtimeNames(mode).join(", ")} } = RT;\nconst { constants, sources, asked, lefts, Leave, lasting, perform, probed, HOLD, STOP } = HOST;\nlet q;\n// Works a constant out.\nfunction kept(f) { lasting.n++; try { return f(); } finally { lasting.n--; } }\n`;
   return { symbols: symbols.all, lefts: shared.lefts, effects: shared.effects, sources: funcs.map((f) => f.source), text: `${head}${shared.text()}\n${text}\n${early}return { run: ${shared.deep?.has(funcs[0]) ? "(...args) => drive(f0(...args))" : "f0"}, value: ${codeOf(funcs[0], [], now, undefined, undefined, shared.deep)}, closed: ${closedOver(funcs[0], last, now, shared.deep)} };\n` };
 }

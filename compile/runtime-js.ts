@@ -35,7 +35,7 @@ function T(n) {
 
 // What is evaluated when first needed. \`from\`: what the kernel handed over, where it did; \`looked\`: whether it is at hand was asked; \`hard\`: it was tried, and is not.
 // \`d\`: in code for deep recursion, a generator function that does what \`f\` does.
-class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.hard = false; this.d = d; this.stays = false; } }
+class Thunk { constructor(f, d) { this.f = f; this.v = undefined; this.from = undefined; this.looked = false; this.hard = false; this.d = d; this.stays = false; this.quiet = false; } }
 // The value of an entry, which takes its place. Not where that is this call's alone (\`stays\`): the next is to work it out again.
 function entry(o, name, t) {
   const v = force(t);
@@ -62,11 +62,13 @@ function L() { throw LATE; }
 // is put in a structure or handed to a function that is a value, as whoever reads it takes it for pure. \`told\`: it came to nothing in one.
 function quietly(f) { HUSH.n++; try { return f(); } catch (e) { HUSH.told = true; throw e; } finally { HUSH.n--; } }
 function hushed(t) {
-  if (!(t instanceof Thunk) || t.v !== undefined) return t;
+  // Once is enough: in a chain of functions each hands on what it is given.
+  if (!(t instanceof Thunk) || t.v !== undefined || t.quiet) return t;
   const { f, d } = t;
   const it = new Thunk((w) => w ? (t.v !== undefined ? t.v : f) : quietly(() => force(t)), d === undefined ? undefined : function* () { if (t.v !== undefined) return t.v; HUSH.n++; try { return yield t; } catch (e) { HUSH.told = true; throw e; } finally { HUSH.n--; } });
   // What the machine handed over is given back as it was. It may wait, and whoever reads it does not know that.
   it.from = t.from;
+  it.quiet = true;
   return it;
 }
 function F(x) { return x instanceof Thunk ? force(x) : x; }

@@ -84,6 +84,7 @@ than its own call read. An entry that rests on an assumption, a sample or a limi
    One step is about what the machine does in 10 to 25 microseconds, and a tiny call of compiled code took 25, half of that to set up and to ask twice.
    A call that needs what waits is charged when it is asked again (2026-12-31): in a loop that waits, all are open before the first is answered.
 9. **A function made in a body that applies primitives alone, and fewer than 32 parts of them, is not entered** (2026-12-30, `small`), as `(x) => (x * 3 + n) % 1009`: each one made is set up anew, which takes more than the machine does for it. Compiled code that calls one still compiles it in.
+   One that calls another is not small: it may go down a chain. **A function that was made and holds another that was made is entered at its first call** (2027-01-01, `holdsMade`), and costs what it is as written (`EFFECTS.md`, "Chains of functions").
    And a function too large for the credit is sized again once the credit has doubled, and not after a quarter more.
 
 Tried and left out: a rule for functions whose answers take next to no work (about 5% on two programs, nothing on
