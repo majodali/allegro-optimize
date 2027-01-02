@@ -17,7 +17,7 @@ import { emitJs, Symbols } from "./emit-js.js";
 import { apart, type Shape } from "./instances.js";
 import { asProbe, givesOf, surelyMeets } from "./infer.js";
 import { Binding as Name, Unsupported, type Func, type Kind, type Left, type Node } from "./ir.js";
-import { mayPerform } from "./reach.js";
+import { mayClaim, mayPerform } from "./reach.js";
 import { bytesText, callingOf, droppedByAll, lower, NAMES, PERFORMS, PRIMITIVE_RESTS } from "./lower.js";
 import { MANY, runtime, type Mode } from "./runtime-js.js";
 
@@ -676,7 +676,8 @@ function deepProbe(p: Made): Made {
 }
 /**
  * True where a call that came to a wait needs that alone: the machine, evaluating the call, would do nothing else until it is there. What else it would work out is worked out here. Where that needs a value the
- * machine has put off, which neither waits nor performs, it gives that one: the machine would work it out meanwhile, and may as well do so first.
+ * machine has put off, which neither waits nor performs, it gives that one: the machine would work it out meanwhile, and may as well do so first. Not one that may claim: of several
+ * such values this is the last that the machine comes to, and where one before it refutes the program it is never come to.
  */
 function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, inside = false): boolean | Lazy {
   if (!e.clean || made.fields) return false;
@@ -701,7 +702,7 @@ function needsOnly(fn: Fn, args: readonly V[], e: NotWorkedOut, made: Made, insi
     probe.value.code(...args.map((a, j) => (j === i ? it : waiting(a, probe, probe.reads))));
     return false;
   } catch (x) {
-    if (x instanceof NotWorkedOut) return x.value === e.value ? x === at && x.clean : x.clean && !waitsOrPerforms(x.value) && x.value;
+    if (x instanceof NotWorkedOut) return x.value === e.value ? x === at && x.clean : x.clean && !waitsOrPerforms(x.value) && !mayClaim(x.value) && x.value;
     // There is little left of the host's stack here. The probe of each value above would find the same, after as long a way down: the run is to begin again as code for deep recursion.
     if (inside && !made.deep && x instanceof RangeError) throw x;
     if (x instanceof RangeError && probe === flat) deepProbe(flat);
@@ -1133,6 +1134,15 @@ function functionGiven(to: Asked, x: CodeValue, made: Made): V {
   const left = to.off === undefined ? undefined : x.left?.();
   return left instanceof Leave ? asWritten(to, x, left, made) : refuse();
 }
+/** A value that is worked out, and rests on this too. It holds what one that was worked out before came to, and never that one: the machine takes what such a value holds for known. */
+function worked(v: V, rests: readonly Rest[]): Lazy {
+  const all = new Set(rests);
+  while (v instanceof Lazy) {
+    for (const r of v.rests) all.add(r);
+    v = v.value;
+  }
+  return Object.assign(new Lazy(v, NOWHERE), { done: true, rests: [...all] });
+}
 /** The scope of what is left, with what it reads. A claim in it rests on what the values it reads do. */
 function scopeOf(to: Asked, { left, values }: Leave, made: Made, it?: PutOff): ScopeV {
   // Giving an answer to the machine evaluates nothing, and so the answer rests on the same in all its parts.
@@ -1144,7 +1154,7 @@ function scopeOf(to: Asked, { left, values }: Leave, made: Made, it?: PutOff): S
     // What evaluates a name may have done so: then it gives a value, which rests on what this call read as any other does.
     const v = typeof x === "function" ? putOff(to, x as Evaluates, made) : entryGiven(to, x, made);
     // A name, or an expression, is still to be worked out, and may perform: it is not to be taken for done.
-    return rests.length === 0 || (v instanceof Lazy && !v.done) || v instanceof NameRef || v instanceof Expr || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : Object.assign(new Lazy(v, NOWHERE), { done: true, rests });
+    return rests.length === 0 || (v instanceof Lazy && !v.done) || v instanceof NameRef || v instanceof Expr || (x instanceof made.Thunk && (x as { from?: V }).from !== undefined) ? v : worked(v, rests);
   });
   const fn = it === undefined || read.includes(undefined) ? undefined : left.closed?.((part, scope, but) => made.world.lent!.tie(part as V, scope as ScopeV, but as ReadonlySet<Sym>));
   if (it !== undefined && fn !== undefined) it.call = { fn: fn as Fn, given: read as V[] };

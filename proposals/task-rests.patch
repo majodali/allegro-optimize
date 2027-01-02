@@ -1,0 +1,61 @@
+diff --git a/next/kernel/kernel-evaluation.test.ts b/next/kernel/kernel-evaluation.test.ts
+index 60e5307..372a96c 100644
+--- a/next/kernel/kernel-evaluation.test.ts
++++ b/next/kernel/kernel-evaluation.test.ts
+@@ -66,6 +66,23 @@ test("a claim's record tells the weaker outcomes apart and names the module that
+   assert.equal(a?.module, k.moduleOf(m));
+ });
+ 
++// A claim told as decided that rests on an assumption would be trusted for more than it is.
++test("what an argument rests on is told also where it was worked out while another was waited for", () => {
++  const { k, add, isZero, call, kp } = setup();
++  const truth = (a: Value): Value => call(isZero, a);
++  const given = (c: Value, then: Value): Value => call(kp("if"), truth(c), then, byte(k, 9));
++  for (const order of [[0, 1], [1, 0]]) {
++    const cells = [k.cell(), k.cell()];
++    const supposed = call(kp("then"), call(kp("assume"), truth(byte(k, 0))), byte(k, 0));
++    const claim = call(kp("claim"), truth(call(add, given(cells[0], supposed), given(cells[1], byte(k, 0)))));
++    k.evaluate(claim);
++    let last;
++    for (const i of order) last = k.fill(cells[i], byte(k, 0));
++    const record = last?.claims.find((x) => x.claim === claim);
++    assert.deepEqual([record?.decided, record?.assumed], [0, 1], `the cells filled in the order ${order}`);
++  }
++});
++
+ // ---- Recursion as the loop ---------
+ 
+ test("ahead of what is done, a loop that carries state ends: a function being opened is not opened again", () => {
+diff --git a/next/kernel/machine-evaluation.ts b/next/kernel/machine-evaluation.ts
+index 197cdab..40e328d 100644
+--- a/next/kernel/machine-evaluation.ts
++++ b/next/kernel/machine-evaluation.ts
+@@ -582,8 +582,15 @@ export function makeEvaluation(m: MachineState) {
+     ctl.holds = ctl.watch = undefined;
+     return all(args, scope, one, k, holds);
+   };
++  /** A task worked a value out while another was waited for. It is not evaluated again, and what it rests on is handed on here. */
++  const over = (a: V): void => {
++    if (a instanceof Lazy && !a.busy) a.rests.forEach(rest);
++  };
+   const all = (args: V[], scope: ScopeV, one: (a: V, scope: ScopeV) => Step, k: (args: V[]) => Step, holds?: Lazy[]): Step => {
+-    if (m.ahead || !args.some(behind)) return k(args);
++    if (m.ahead || !args.some(behind)) {
++      if (holds !== undefined) args.forEach(over);
++      return k(args);
++    }
+     const ctl: Ctl = { holds };
+     return framed(allGen(args, scope, one, k, ctl), ctl);
+   };
+@@ -594,7 +601,10 @@ export function makeEvaluation(m: MachineState) {
+     try {
+       for (let i = 0; i < args.length; i++) {
+         let a = args[i];
+-        if (!behind(a)) continue;
++        if (!behind(a)) {
++          over(a);
++          continue;
++        }
+         for (;;) {
+           const w = awaited(a);
+           if (w !== undefined) yield waitFor(w);

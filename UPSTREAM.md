@@ -23,6 +23,7 @@ from the same commit, and list it here. Note here any copied file we change. Unt
 - `next/kernel/machine-evaluation.ts`: a value given back put off that was begun, and waits, goes on from there and is not asked for again from its start (2026-12-29).
 - `next/kernel/values.ts` and `machine-evaluation.ts` (2026-12-30): any value put off, and not only one given back so, may have been worked out by compiled code since (`worked` on `Lazy`), and is put in when it is next read.
 - `next/kernel/machine-evaluation.ts`: whoever reads a value that was begun before is told what it rests on already, and not only for values given back put off (2027-01-02). On the machine alone no program was found where that makes a difference.
+- `next/kernel/machine-evaluation.ts`: an argument that was worked out while another was waited for is taken with what it rests on (`over`, 2027-01-02). Proposed to Allegro (`proposals/README.md`, 8). `oracle/kernel.ts` is not mended.
 - `next/kernel/machine-tasks.ts`, `machine-evaluation.ts` and `machine-state.ts`: looking ahead while something waits, a value that is being worked out above is not taken for one that needs itself (`stopping`, 2026-12-31). Proposed to Allegro (`proposals/README.md`, 7).
 - `next/kernel/core.ts`: `decidedElsewhere` counts the claims compiled code decides.
 - `next/kernel/core.ts` and `values.ts`: the rule each metadata field is registered with is kept in `RULES`, for the compiler to

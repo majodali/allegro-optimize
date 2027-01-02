@@ -619,6 +619,57 @@ test("a claim rests on what a function that is used again was made with, also wh
   }
 });
 
+test("a function that compiled code made and was given back is handed on as that function", async () => {
+  // The machine took it for something else, and refuted the program: 20 and more, where it took calls over that were open.
+  const head = `${HEAD}told(x) =>\n  say(x)\n  x\nboth(f, g) => (x) => (f(x) + g(x)) % 1009\nap(f, x) => f(x)\nvia(f, x) => f(x)\nmk(n, f) => if n == 0 then f else mk(n - 1, both(f, (x) => 9 / (x - 2)))\n`;
+  for (const n of [1, 8, 20, 30, 60]) for (const [a, b] of [["ap(q, 1)", "told(4)"], ["ap(q, 1)", "timer.wait(4)"], ["q(1)", "told(4)"]]) {
+    const body = `x = mk(${n}, (x) => 7)\nsay(via((q) => ${a}, x) + via((q) => ap(x, q), ${b}))\nsay(ap(x, 1))`;
+    const alone = await ran(head + body, "machine");
+    assert.equal(alone.did.how.kind, "completed");
+    for (const variant of ["compiled", "deep", "late", "usual", "checking", "stumbling"] as const) {
+      const it = await ran(head + body, variant);
+      assert.deepEqual(it.did, alone.did, `${variant}: ${body}`);
+      assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], `${variant}: ${body}`);
+    }
+  }
+});
+
+test("what an argument rests on is told also where it was worked out while another was waited for", async () => {
+  const head = `${HEAD}as(x) =>\n  assume(x > 0)\n  x\nok(x) => claim(x > 0)\nf(z) => z * 2\ng(k, z) => if k == 0 then z else g(k - 1, z)\n`;
+  const names = (claims: readonly { readonly restsOn: readonly unknown[] }[]): Set<string> => new Set(claims.flatMap((c) => c.restsOn.map((r) => { const { kind, name } = r as { kind: string; name?: string }; return name ?? kind; })));
+  for (const [t1, t2] of [[1, 2], [2, 1], [1, 1]]) for (const [body, rests] of [
+    [`ok(f(timer.wait(${t1})) + g(1, timer.wait(${t2})))`, "int.mul"],
+    [`ok((timer.wait(${t1}) * 2) + (timer.wait(${t2}) + 1))`, "int.mul"],
+    [`say(f(timer.wait(${t1})) + g(5, timer.wait(${t2})))`, "int.mul"],
+    [`ok((if timer.wait(${t1}) > 0 then as(2) else 1) + (if timer.wait(${t2}) > 0 then 1 else 2))`, "assumption"],
+  ]) for (const variant of ["machine", "compiled", "deep", "late", "usual", "checking"] as const) {
+    const it = await ran(head + body, variant);
+    assert.equal(it.did.how.kind, "completed");
+    assert.ok(names(it.claims).has(rests), `${variant}: ${body} does not rest on ${rests}`);
+    // The claim in `ok` is no stronger than what it rests on.
+    if (rests === "assumption") assert.ok(it.claims.every((c) => c.decided === 0), `${variant}: ${body} is told as decided`);
+  }
+});
+
+test("where a program is refuted beside a wait, the claims told are those the machine came to", async () => {
+  // Each part claims. The machine comes to them in turn, and to none after the one that is not true: no later one is to be asked for ahead.
+  const head = `${HEAD}no(x) =>\n  claim(x != 7)\n  x\nrd(s, k, z) => if k == 0 then z else rd(s.next, k - 1, (z + s.v) % 1009)\nmk(n, a) => if n == 0 then a else mk(n - 1, {v: no(n), next: a})\nup(n) => {v: no(n), next: up(n + 1)}\n`;
+  for (const n of [8, 9, 14, 30]) for (const body of [
+    `x = mk(${n}, {})\nsay(rd(x, ${n}, timer.wait(1)))`,
+    `x = up(1)\nsay(rd(x, ${n}, timer.wait(1)))\nsay(rd(x, ${n}, 1))`,
+    `o = {a: mk(${n}, {}), b: timer.wait(1)}\ng(o) => rd(o.a, ${n}, o.b)\nsay(g(o))`,
+    `go(s, i, a) => if i == 0 then a else\n    t = timer.wait(i)\n    go(s, i - 1, rd(s, ${n}, (a + t) % 1009))\nsay(go(mk(${n}, {}), 4, 0))`,
+  ]) {
+    const alone = await ran(head + body, "machine");
+    assert.equal(alone.did.how.kind, "refuted");
+    for (const variant of ["compiled", "deep", "late", "usual", "checking"] as const) {
+      const it = await ran(head + body, variant);
+      assert.deepEqual(it.did, alone.did, `${variant}: ${body}`);
+      assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], `${variant}: ${body}`);
+    }
+  }
+});
+
 test("what stands in a chain of functions comes when it does on the machine", async () => {
   const head = "told(x) =>\n  say(x)\n  x\nok(x) =>\n  claim(x > 0 - 9)\n  x\nno(x) =>\n  claim(x != 3)\n  x\ncomp(f, g) => (x) => f(g(x))\n";
   for (const link of ["(x * 3 + n) % 1009", "told(x)", "ok(x)", "no(x)", "x + 100 / (n - 2)", "x + 100 / (x - 4)", "x + timer.wait(n)", "then(told(n), x)", "then(x, n)", "n", "if n == 2 then 5 else x", "if x == 3 then told(x) else x + 1", "x + x", "timer.wait(x)", "x.v"])

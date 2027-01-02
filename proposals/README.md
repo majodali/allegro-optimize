@@ -16,8 +16,9 @@ git apply <this repository>/proposals/look-ahead.patch
 | 5 | The launcher goes through everything that waits, for each answer | speed | no patch yet: `waitsFor` in this repository | about 60 lines |
 | 6 | In what order independent parts go on after an answer is written nowhere | a question | | |
 | 7 | A correct program is refuted: a value that waits is taken for one that needs itself | fault | `then-waits.patch` | about 10 lines and a test |
+| 8 | A claim that rests on an assumption is told as decided | fault | `task-rests.patch` | about 10 lines and a test |
 
-1 to 3, 5 and 7 are independent of the compiler. The order proposed is 7, 1, 2, 3, 5; 4 needs a plan of its own.
+1 to 3, 5, 7 and 8 are independent of the compiler. The order proposed is 8, 7, 1, 2, 3, 5; 4 needs a plan of its own.
 
 **Checked, with patches 1 to 3 in:** Allegro's own suite gives 1,530 passed, its 10 `TODO` tests failing as expected, and one failure that is not the patches':
 `next/tools/measure.test.ts` needs the package `ts-compiler`, which was not installed here, and fails so without them too. The records made with patch 1 are the same, byte for byte.
@@ -200,3 +201,22 @@ So the outcome rests on when an answer comes, which "The same program and the sa
 as in `then(v + 1, 100 / v)`, it already has a task of its own and all is well, which may be why it was not seen.
 
 **The patch** says, while the hook runs, which values the frames above it are working out: those wait. A value that does need itself, as `n = then(late, n + 1)`, is worked out by a frame below, and is refuted as before. All 310 of the kernel's tests pass with it, and the one it adds fails without it. So do they on `7e0a11e8` with the other three patches in (314). The other tests of Allegro were not run.
+
+## 8. A claim that rests on an assumption is told as decided
+
+Found 2027-01-02, at the pin `0961dd86`, with no compiled code:
+
+```
+capability timer
+as(x) =>
+  assume(x > 0)
+  x
+ok(x) => claim(x > 0)
+ok((if timer.wait(1) > 0 then as(2) else 1) + (if timer.wait(2) > 0 then 1 else 2))
+```
+
+The claim in `ok` rests on the assumption in `as`, and is told as decided. With the two waits the other way round it is told as assumed. In the same way a report leaves out primitives, capabilities and limits.
+
+**Why.** Each argument of a primitive that waits goes on as a task of its own, and what it rests on is kept with its value. The last one is waited for in place. Where the first is done by then, `all` and `allGen` in `machine-evaluation.ts` take its value as it is, without evaluating it, and so nobody hands on what it rests on.
+
+**The patch** hands it on there. All 310 of the kernel's tests pass with it on `7e0a11e8`, and the one it adds fails without it; with the other four patches in, 315. The other tests of Allegro were not run. Of 1,959 random programs that wait and complete, 48 left something out on the machine before, and none of 1,938 after.

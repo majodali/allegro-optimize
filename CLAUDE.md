@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 264 of 264 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 267 of 267 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -78,6 +78,8 @@ The machine refuted a correct program where the second part of `then` reads a va
 What compiled code has put off, and nothing has read, goes back put off (`compile/EFFECTS.md`, "Values still put off"). So does a function made in compiled code. If anything needs such a value later, compiled code
 works it out again, whether compiled code or the machine asks (same file, "Who works it out later"): `len(mk(20000))` took as long as on the machine, and takes about a seventh.
 
+A claim could be told as decided that rests on an assumption, where two arguments of a primitive wait (2027-01-02). It is mended here, and is Allegro's fault too: `proposals/README.md` (8) has a patch. A correct program that was refuted since the step before, where calls are taken over early, is mended as well (`compile/EFFECTS.md`, "Which claims are told").
+
 **Proposed next, not yet agreed:**
 
 What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
@@ -96,8 +98,9 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - Programs with fields have no timing. Figures from two computers do not compare.
 - A few specialized random programs over fields, and one over data, are refused with "it reads a parameter
   of a function that is not in it". That is safe, as the machine answers, but the cause is not known.
-- Where a program is refuted, compiled code may count another claim as the one the refutation reached, or miss one.
-  Seen in 3 of 1,544 random programs, in one of about 480 that build what they do not work out, and in about 1 in 100 with chains whose elements claim: a claim counted 4 times, and 3 on the machine.
+- Claims may be counted some more or fewer times than on the machine alone, mostly in programs that are refuted: after a refutation, or a claim that waits, the machine looks over what follows and counts what it meets, and how far it comes rests on what compiled code has
+  worked out already. About 1 in 130 random programs made to be refuted. None seen was untrue (`compile/EFFECTS.md`, "Which claims are told").
+- A list whose entries claim takes up to 1.8 times as long as on the machine beside a wait, some 50 to 70 ms for 1,200 entries.
 - Where many parts refuse after a wait, compiled code may give another's reason, or write a line before the refutation that the machine does not write, or leave out one that it does. Only seen in programs that both refute: about 1 in 100 made at random to refuse in many places (2026-12-31), and none of 2,400
   others. In what order such parts go on is not laid down (`compile/EFFECTS.md`, "Which refusal is told").
 - `specialize` may lose a refutation (`survey/refusal.ts`). It is Allegro's B-232, being worked on there.

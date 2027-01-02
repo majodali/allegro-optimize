@@ -524,8 +524,15 @@ export function makeEvaluation(m: MachineState) {
     ctl.holds = ctl.watch = undefined;
     return all(args, scope, one, k, holds);
   };
+  /** A task worked a value out while another was waited for. It is not evaluated again, and what it rests on is handed on here. */
+  const over = (a: V): void => {
+    if (a instanceof Lazy && !a.busy) a.rests.forEach(rest);
+  };
   const all = (args: V[], scope: ScopeV, one: (a: V, scope: ScopeV) => Step, k: (args: V[]) => Step, holds?: Lazy[]): Step => {
-    if (m.ahead || !args.some(behind)) return k(args);
+    if (m.ahead || !args.some(behind)) {
+      if (holds !== undefined) args.forEach(over);
+      return k(args);
+    }
     const ctl: Ctl = { holds };
     return framed(allGen(args, scope, one, k, ctl), ctl);
   };
@@ -536,7 +543,10 @@ export function makeEvaluation(m: MachineState) {
     try {
       for (let i = 0; i < args.length; i++) {
         let a = args[i];
-        if (!behind(a)) continue;
+        if (!behind(a)) {
+          over(a);
+          continue;
+        }
         for (;;) {
           const w = awaited(a);
           if (w !== undefined) yield waitFor(w);

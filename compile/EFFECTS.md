@@ -531,6 +531,20 @@ made to refuse in many places differ as often as before, about 1 in 100.
 machine told whoever read such a value only what came after, so a claim in a second line that uses `o.a` was told without `int.sub`. It now tells all of it (`lazyGen` in `machine-evaluation.ts`). Compiled code that reads such a value itself does too (`unsettled` in `index.ts`): no program was found that shows that one alone.
 It was seen only where every function is compiled at its first call, and not with the default policy. What was left out could as well have been an assumption.
 
+### Which claims are told
+
+Random programs that claim in most places, two thirds of them refuted, showed five things (2027-01-02). Of about 990 such programs, 143 runs on four variants told other claims than the machine before, and 9 after the first was mended.
+
+- **Compiled code asked for a value too early** (mended). To find whether a call needs a wait alone, a probe works out all that stands beside it, the outermost turn of a loop first. What it met that only the machine could work out was then asked for ahead: in
+  a list read beside a wait that was the last entry, which the machine comes to last, or never where an entry before it is refuted. A value that may claim is no longer asked for so (`mayClaim` in `reach.ts`). Lists whose entries claim take no longer for it.
+- **What an argument rests on was lost** (mended, and Allegro's fault too: `proposals/README.md`, 8). Where two arguments of a primitive wait, each is worked out by itself. One that was done while the other was waited for was taken without what it rests on. Compiled code waits where the machine hands a wait on, and so met
+  this far more often: in 160 of 540 small programs `f(timer.wait(1)) + g(timer.wait(1))`. On the machine alone a claim that rests on an assumption was told as decided. A yardstick that needs no other kernel: with a plain function in the place of `timer.wait`, a program rests on no more than with it. Of 1,959 programs 48 did on the machine as it was, and none of 1,938 now.
+- **A correct program was refuted** (mended, since the step "Chains of functions"): "a call on something that is not a function". A function that compiled code made, and was given back, was handed on as a value that is done and holds another that is done, where the machine looks only one deep (`worked` in `index.ts`). Seen only where calls are taken over early.
+- **The machine looks over what follows a refutation, and what follows a claim that waits**, to find another refutation, and counts the claims it meets. It leaves calls of functions it has already opened there. Where compiled code has worked a function's answer out, there is no call to leave, and it comes further; or it has passed a part
+  already, and there is less to look over. So a claim that is evaluated 4 times was counted 7 times by the machine and 6 times with compiled code, in a program that completes. All that is told is so, and no line, no wait and no end changes. This is left as it is: how far such a look goes is laid down nowhere. That nothing else is behind what is left was tried: with the
+  claims met in such a look left out on both sides, refutations apart, none of some 1,040 programs differed on those seeds.
+- **The reference kernel** loses what an argument rests on more often than the machine did. It is not mended.
+
 ### Which refusal is told
 
 2026-12-31. Where several parts refuse once what they wait for is there, the machine gives the reason of the one it goes on with first, and that is often not the first as written. Compiled code gave another where **two things a call is given wait for the same**, as in `rt(t, k - 1, z + bits.length(bits.slice(t, ...)))`, with `t` an entry of a structure: it found that the value was all the call needed,
