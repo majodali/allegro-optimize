@@ -567,10 +567,25 @@ Programs made at random so that many parts refuse, about two in three of them re
   - A value of the program with an entry that waits, performs or claims is read as the machine holds it (`isLate` in `lower.ts`), also where that is inside a structure or a function.
   - What compiled code made of a call the machine had put off (`calledHere`) takes the place of that call once the run is told, when the machine next asks for it (`worked` in `values.ts`). It keeps nothing of a run that is not told.
 
+### A line that was written twice
+
+Found and mended 2027-01-02, and there since structures may hold what performs (2026-12-30), also with the default policy:
+
+```
+g(i) =>
+  m = {x: told(i)}
+  v = m.x
+  {x: v, y: m.x}.y + v
+```
+
+A name that is evaluated where it is first needed is a function in the code that is made, and so is `m`. The one for `v` made the structure `m` without looking whether it was there, as the code that does look is left out where nothing made before it could have. But such a function runs at any time, also after what is made
+later: then there were two structures, and the entry of each wrote its line, or counted its claim. It now always looks (`inLater` in `emit-js.ts`). The checking kernel caught it with a fault. One of some 15,000 random programs had shown it, so one was written for names and entries that name one another: on the code before it tells claims counted twice in 6 of 1,570 runs, and now none of some 9,200 writes a line
+twice or loses one.
+
 ### The order after an answer
 
 Where one answer lets two parts go on that have nothing to do with one another, compiled code may go on with the other first. In about 1 of 200 random programs the next waits or requests of such parts are then asked for in another order than on the machine: two requests that do not
-depend on each other may reach a server the other way round. Each is still asked for once. On the machine that order rests on how many steps lie between each part and the answer, and so on nothing a program says. Lines came in the order of the machine or of the reference kernel, in all programs, and the tests take no other. The two kernels differ so in about 2% of such programs without any compiled code (`proposals/README.md`, 6).
+depend on each other may reach a server the other way round. Each is still asked for once. On the machine that order rests on how many steps lie between each part and the answer, and so on nothing a program says. Lines too: nearly all came in the order of the machine or of the reference kernel, and the tests take no other, but in one of about 2,300 programs (2027-01-02) some lines came in the order of the one and some in that of the other. None is lost or written twice. The two kernels differ so in about 2% of such programs without any compiled code (`proposals/README.md`, 6).
 
 ### What is checked
 

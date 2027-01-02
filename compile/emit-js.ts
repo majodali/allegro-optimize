@@ -199,6 +199,8 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
   const variables = new Set<Binding>();
   const begun = new Set<Binding>();
   const later = new Map<Binding, string>();
+  /** Above 0 while such a function is made. It runs at any time, also after what is made only after it here: so all it evaluates may have a value already. */
+  let inLater = 0;
   let [loops, closes] = [false, false];
   /** The variables for what was around an argument. */
   let places = 0;
@@ -480,7 +482,10 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       later.set(b, "");
       closes = true;
       begun.add(b);
-      const [value, left] = [run(b.value, NONE, "      ", b), f.leftOf === undefined ? "" : `if (w) return v${b.id} !== undefined ? ${as(`v${b.id}`, b.kind, "any")} : ${leftBy(b.value, NONE)}; `];
+      inLater++;
+      const value = run(b.value, NONE, "      ", b);
+      inLater--;
+      const left = f.leftOf === undefined ? "" : `if (w) return v${b.id} !== undefined ? ${as(`v${b.id}`, b.kind, "any")} : ${leftBy(b.value, NONE)}; `;
       if (value.includes("yield")) {
         waiting.add(b);
         later.set(b, `    const d${b.id} = function* () {\n      if (v${b.id} !== undefined) return v${b.id};\n${value}      return v${b.id};\n    };\n    const b${b.id} = (w) => { ${left}return v${b.id} !== undefined ? v${b.id} : drive(d${b.id}()); };\n`);
@@ -551,7 +556,7 @@ function func(f: Func, mode: Mode, shared: Shared, nows: Map<Func, string>): str
       if (needs !== "all") for (const r of reads(b)) if (needs.has(r) && !r.performs) work(r);
       if (held.has(b)) return;
       variables.add(b);
-      const known = begun.has(b);
+      const known = inLater > 0 || begun.has(b);
       begun.add(b);
       const by = b === first && b.performs ? aroundFirst(n, f) : undefined;
       const code = run(b.value, held, known ? pad + "  " : pad, b);

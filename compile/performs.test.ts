@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { program, ran, same, type Variant } from "./support.js";
+import { claimsDiffer, program, ran, same, type Variant } from "./support.js";
 import { emitTimed } from "../next/corpus/speed/programs.js";
 import { machineWith } from "../next/kernel/machine.js";
 import type { Entering } from "../next/kernel/machine-enter.js";
@@ -78,6 +78,22 @@ test("a run that comes to nothing after effects is gone on with, and performs no
   const [alone, calling] = [await ran(program(SAY + deep), "machine"), await ran(program(SAY + deep), "compiled")];
   assert.deepEqual(calling.did, alone.did);
   assert.ok(calling.deepened > 0 && calling.steps < alone.steps / 2);
+});
+
+test("an entry that is read by a name and by itself performs once, whichever is read first", async () => {
+  // The structure was made a second time by the name, and its entry written again.
+  const head = "capability output\nsay(n) => output.write(int.text(n))\ntold(x) =>\n  say(x)\n  x\nok(x) =>\n  claim(x > 0)\n  x\nvia(f, x) => f(x)\n";
+  for (const entry of ["told(i)", "ok(i)", "told(ok(i))"]) for (const use of ["{x: v, y: m.x}.y + v", "m.x + v", "v + m.x", "via((z) => z + v + m.x, 1)", "via((z) => z + {x: v, y: m.x}.y, (if v > 0 then a else 2))", "{x: n.y, y: m.x}.y + n.y + v"]) {
+    const block = `  m = {x: ${entry}, y: a}\n  n = {x: a, y: m.x}\n  v = m.x`;
+    for (const body of [`g(i, a) =>\n${block}\n  ${use}\nsay(g(4, 1))`, `g(i, a) => if i == 0 then a else\n${block}\n  g(i - 1, ${use})\nsay(g(4, 1))`]) {
+      const alone = await ran(head + body, "machine");
+      for (const variant of ["compiled", "deep", "late", "usual", "checking", "stumbling", "crowded"] as const) {
+        const it = await ran(head + body, variant);
+        assert.deepEqual(it.did, alone.did, `${variant}: ${body}`);
+        assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], `${variant}: ${body}`);
+      }
+    }
+  }
 });
 
 test("a budget ends a loop that writes for ever, which keeps no more than its last effects", async () => {

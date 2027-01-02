@@ -44,7 +44,7 @@ Node 22, after `npm ci`.
 
 Sessions in the cloud work on a branch `claude/...`, not on `main`; look there for what is newest. Steps
 1 to 4 of the plan are done. The machine can now call compiled code itself, as the kernel variant `compiled`
-(`compile/enter.ts`); `machine` stays the default. 267 of 267 tests pass, and every corpus and `m4` program does
+(`compile/enter.ts`); `machine` stays the default. 268 of 268 tests pass, and every corpus and `m4` program does
 what it states on the new variant. Whole programs run about 20 to 200 times faster where compiled code can answer
 the outermost calls, and about 3 to 35 times where recursion is too deep for the host's stack: that runs again as code made of generators (`compile/README.md`, "Deep recursion"). Where it can only answer small
 calls they may be up to 40% slower.
@@ -80,6 +80,8 @@ works it out again, whether compiled code or the machine asks (same file, "Who w
 
 A claim could be told as decided that rests on an assumption, where two arguments of a primitive wait (2027-01-02). It is mended here, and is Allegro's fault too: `proposals/README.md` (8) has a patch. A correct program that was refuted since the step before, where calls are taken over early, is mended as well (`compile/EFFECTS.md`, "Which claims are told").
 
+A line could be written twice where an entry of a structure performs and is read both by a name and by itself (since 2026-12-30). It is mended (2027-01-02, `compile/EFFECTS.md`, "A line that was written twice").
+
 **Proposed next, not yet agreed:**
 
 What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the machine". Apart from that, all steps of `PLAN.md` are done or decided. What Allegro may carry over is written up in `proposals/README.md`, with patches (2026-12-29).
@@ -89,7 +91,7 @@ What still goes to the machine: `compile/EFFECTS.md`, "What still goes to the ma
 - The machine, and the reference kernel, take time that doubles with each level to hand an effect a structure whose parts stand in it twice (`proposals/README.md`, 5). Not mended here.
 - A loop still piles up where its first state takes more than about 130,000 steps, or decides a claim (`compile/README.md`, "Functions handed over"). An entry of its state that is never needed and refuses or does not end piles up too: about 0.4 of the machine's time.
 - Allegro's own kernel, and the reference kernel here, may take a number of steps that doubles with each name to look over what is after a refutation, or after a claim that waits. The machine here is mended (2026-12-29); `proposals/README.md` (1) has a patch for Allegro.
-- After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait).
+- After one answer, compiled code may ask for what two parts wait for next, that have nothing to do with one another, in another order than the machine (about 1 in 200 random programs that wait), and now and then write their lines so.
 - What performs and is put in a structure, or handed to a function that is a value, still sends the call back to the machine where the call meets fields.
 - Chains of 60 functions or fewer that are put together by another (`comp(f, g)`) take 1.2 to 2.3 times as long as on the machine, and once 3.4, some 2 to 10 ms in all; longer ones beside a wait up to 1.4 times (`compile/EFFECTS.md`, "Chains of functions").
 - Folds with few turns, small trees that are looked up, and a list handed to a function that is a value may take 1.2 to 4 times as long beside a wait, some 10 to 80 ms (`compile/EFFECTS.md`, "Lists that are read with a wait").
