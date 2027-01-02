@@ -527,6 +527,10 @@ Folds with a function that is a value gain too: one that is held by a loop that 
 Of 23 faults planted, a control beside them, 15 were caught, one of them only by a test written for it: a function that is a value and is given the same wait twice refuses for the machine's reason. The other 8 cost time at most, as far as could be seen: two are known to, and six were run on about 580 random programs each, and changed no line, error or wait. About 700 random programs with chains, on seven variants, and about 4,900 others did what they do on the machine, a few claim counts apart in ones that are refuted; those
 made to refuse in many places differ as often as before, about 1 in 100.
 
+**A claim was reported without a primitive it rests on** (mended 2027-01-02, older than this section). `o = {a: mk(2), b: timer.wait(2)}` with `mk` as above makes its functions in the first line that uses them, which reads `int.sub`. They go back put off, as functions do, but their value rests on that. The
+machine told whoever read such a value only what came after, so a claim in a second line that uses `o.a` was told without `int.sub`. It now tells all of it (`lazyGen` in `machine-evaluation.ts`). Compiled code that reads such a value itself does too (`unsettled` in `index.ts`): no program was found that shows that one alone.
+It was seen only where every function is compiled at its first call, and not with the default policy. What was left out could as well have been an assumption.
+
 ### Which refusal is told
 
 2026-12-31. Where several parts refuse once what they wait for is there, the machine gives the reason of the one it goes on with first, and that is often not the first as written. Compiled code gave another where **two things a call is given wait for the same**, as in `rt(t, k - 1, z + bits.length(bits.slice(t, ...)))`, with `t` an entry of a structure: it found that the value was all the call needed,

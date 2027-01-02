@@ -766,9 +766,11 @@ function waitsIn(it: PutOff, e: unknown, made: Made, hold: Hold): unknown {
   blocked.set(it, { on: e instanceof NotWorkedOut ? e.value : it, needs });
   return new NotWorkedOut(needs, made);
 }
-/** What stands in the way of `settled`, where the machine may work it out. */
-const unsettled = (v: V): Lazy | undefined => {
+/** What stands in the way of `settled`, where the machine may work it out. `rests` gets what it rests on already: a function that a call came to is put off, and yet rests on what that call read. */
+const unsettled = (v: V, rests?: Reads): Lazy | undefined => {
   for (;;) {
+    if (rests !== undefined && v instanceof Lazy) for (const r of v.rests) rests.add(r);
+    if (rests !== undefined && v instanceof CellV && v.filled && v.source !== undefined) rests.add(v.source);
     if (v instanceof Lazy && !v.done) return v;
     if (v instanceof Lazy) v = v.value;
     else if (v instanceof NameRef) return new Lazy(v, v.scope);
@@ -824,7 +826,7 @@ function waiting(v: V, made: Made, reads: Reads): object {
   };
   const d = pending(v) !== undefined ? function* (): Generator<unknown, unknown, unknown> {
     // Asking whether it is worked out may put it in.
-    const it = settled(v) === undefined ? pending(v) : undefined;
+    const it = settled(v) === undefined ? pending(v, reads) : undefined;
     const code = it !== undefined && !working.has(it) && made.world.lasting.n === 0 && !isBlocked(it) ? codeOf(it, made) : undefined;
     if (it === undefined || code === undefined) return f();
     reads.read(code);
@@ -856,9 +858,9 @@ function waiting(v: V, made: Made, reads: Reads): object {
   return t;
 }
 /** What was given back put off and stands for this value, not worked out. */
-const pending = (v: V): PutOff | undefined => {
+const pending = (v: V, rests?: Reads): PutOff | undefined => {
   if (!(v instanceof Lazy) || v.done) return undefined;
-  const it = unsettled(v);
+  const it = unsettled(v, rests);
   return it instanceof PutOff && it.call !== undefined ? it : undefined;
 };
 /** The code of what was given back put off, where it is compiled, or is worth it by now. */
@@ -949,7 +951,7 @@ function workedNow(w: World, made: Made): void {
     const reads = new Reads(false, false);
     const is = settled(v, reads);
     it.value = is ?? v;
-    it.rests = [...new Set([...(to.rests ?? []), ...(is === undefined ? [] : reads.rests)])];
+    it.rests = [...new Set([...it.rests, ...(to.rests ?? []), ...(is === undefined ? [] : reads.rests)])];
     // A function made in the call goes back put off itself. This is it then, and not a name for it: so compiled code can make it again.
     if (is === undefined && it instanceof PutOff && v instanceof PutOff) [it.value, it.scope, it.call] = [v.value, v.scope, v.call];
     else if (it instanceof PutOff) it.call = undefined;
@@ -994,7 +996,7 @@ function taken(v0: V, kind: Kind, made: Made, reads: Reads): unknown {
 }
 function takenNew(v0: V, v: V | undefined, kind: Kind, made: Made, reads: Reads): unknown {
   if (v === undefined) {
-    const it = unsettled(v0);
+    const it = unsettled(v0, reads);
     // A name of a function that nothing has read yet: looking it up performs nothing, whatever the function does.
     const found = kind === "any" && it?.value instanceof NameRef ? made.world.lent?.named(it.value.sym, it.value.scope) : undefined;
     if (found !== undefined) return takenNew(v0, settled(v0, reads) ?? found, kind, made, reads);

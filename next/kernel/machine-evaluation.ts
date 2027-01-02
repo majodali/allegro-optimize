@@ -758,7 +758,8 @@ export function makeEvaluation(m: MachineState) {
     const where = p !== undefined ? openWhere.get(v) : undefined;
     // One given back by what answers calls may be answered as a call is.
     const call = p === undefined && !m.ahead && !observed() && m.attempts === 0 && m.pauseAt === Infinity ? askedFor(v) : undefined;
-    if (v instanceof PutOff) v.rests.forEach((r) => mine.set(localKey(r), r));
+    // It may have been begun, or worked out in part by compiled code. Whoever reads it now rests on that too.
+    v.rests.forEach((r) => mine.set(localKey(r), r));
     const asWritten = (): Step => evaluate(v.written, v.scope);
     const first = call === undefined || m.enter === undefined ? asWritten : (): Step => en.entered(m.enter as NonNullable<typeof m.enter>, call.fn, call.given, v.scope, asWritten);
     const wasOpened = m.opened;
@@ -813,7 +814,7 @@ export function makeEvaluation(m: MachineState) {
         m.finals?.delete(v);
       });
     }
-    v.rests = [...v.rests, ...rests];
+    v.rests = rests;
     v.value = r;
     // It was begun: where it waits, it goes on from what it came to, and is not asked for from its start, which would perform again what it performed.
     if (v instanceof PutOff) v.call = undefined;

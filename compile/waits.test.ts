@@ -10,7 +10,7 @@ import { launch } from "../next/launch/launcher.js";
 import { output } from "../next/launch/output.js";
 import { timer } from "../next/launch/timer.js";
 import { shipped } from "../next/prims/index.js";
-import { chance, kernelOf, ran, same, type Variant } from "./support.js";
+import { chance, claimsDiffer, kernelOf, ran, same, type Variant } from "./support.js";
 
 const HEAD = "capability output\ncapability timer\ncapability http\nsay(n) => output.write(int.text(n))\nw(n, a) => if n == 0 then a else w(n - 1, (a * 7 + n) % 1009)\nspin(n) => if n == 0 then 0 else spin(n - 1)\nask(n) => http.request({method: \"GET\", url: \"https://example.org/\" ++ int.text(n)})\n";
 /** Runs it all ways, on the reference kernel too, and gives how it went. `share`: compiled code is to take at most this share of the machine's steps. */
@@ -596,6 +596,26 @@ test("a function that is a value, and is given a wait more than once or is waite
     const text = `${HEAD}via(f, x) => f(x, x + 0)\none(v, f, x) => v((a, b) => f(a, b), x)\n${call.replace("F", f)}`;
     const alone = await ran(text, "machine");
     for (const variant of ["compiled", "deep", "late", "usual", "crowded"] as const) assert.deepEqual((await ran(text, variant)).did, alone.did, `${variant}: ${call} ${f}`);
+  }
+});
+
+test("a claim rests on what a function that is used again was made with, also where it went back put off", async () => {
+  // `int.sub` is read only where the functions are made, by the first line that uses them.
+  const head = `${HEAD}comp(f, g) => (x) => f(g(x))\nap(f, x) => f(x)\nmk(n) => if n == 0 then (x) => 7 else comp((x) => x + x, mk(n - 1))\ng(o) => ap(o.a, o.b)\n`;
+  for (const n of [1, 2, 9]) for (const body of [
+    `o = {a: mk(${n}), b: timer.wait(2)}\nsay(g(o))\nsay(g({a: o.a, b: 1}))`,
+    `o = {a: mk(${n}), b: 2}\nsay(g(o))\nsay(g({a: o.a, b: 1}))\nsay(g({a: o.a, b: timer.wait(1)}))`,
+    `f = mk(${n})\nsay(ap(f, timer.wait(1)))\nsay(ap(f, 1))\nsay(f(2))`,
+    `h(n) => {f: mk(n), v: n}\nu(o, z) => o.f(z)\no = h(${n})\nsay(o.v)\nsay(u(o, 1))\nsay(u(o, 2))\nsay(u(o, timer.wait(1)))`,
+    `pick(n) => if n - 2 == 0 then (x) => x else (x) => then(x, x)\nh(n) => {f: pick(n), v: n}\nu(o, z) => o.f(z)\no = h(${n})\nsay(o.v)\nsay(u(o, 1))\nsay(u(o, 2))\nsay(u(o, timer.wait(1)))`,
+    `f = mk(${n})\nh = comp(f, f)\nsay(ap(h, timer.wait(1)))\nsay(ap(comp(h, f), 1))\nsay(ap(f, 3))`,
+  ]) {
+    const alone = await ran(head + body, "machine");
+    for (const variant of ["compiled", "deep", "late", "usual", "checking", "stumbling", "crowded"] as const) {
+      const it = await ran(head + body, variant);
+      assert.deepEqual(it.did, alone.did, `${variant}: ${body}`);
+      assert.deepEqual(claimsDiffer(alone.claims, it.claims), [], `${variant}: ${body}`);
+    }
   }
 });
 
